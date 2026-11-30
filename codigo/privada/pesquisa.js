@@ -327,10 +327,10 @@ export function blocoDaData(agora = new Date(), fuso = Intl.DateTimeFormat().res
  *  nível da conversa; na última ronda vai sem ferramentas, para responder.
  *  *comFicheiros*: as ferramentas dos ficheiros do chat (27/10/2026);
  *  *comFichas*: procurar_nos_anexos; *soFicheiros*: só as dos ficheiros (a
- *  ronda de reparação da entrega, ficheiros.js). Com o teto de saída do chat
- *  e os nomes das ferramentas do pedido (comNomesDoModelo). */
+ *  ronda de reparação da entrega, ficheiros.js). *acoes*: as ferramentas das ações da app onde a janela está
+ *  (acoes.js, 30/11/2026). Com o teto de saída do chat e os nomes das ferramentas do pedido (comNomesDoModelo). */
 export function pedidoAoModelo(mensagens, { nivel = NIVEL_NORMAL, ultima = false, comFicheiros = false,
-  comFichas = false, soFicheiros = false } = {}) {
+  comFichas = false, soFicheiros = false, acoes = [] } = {}) {
   const imagens = levaImagens(mensagens);
   const pedido = {
     model: imagens ? MODELO_DAS_IMAGENS : MODELO,
@@ -342,7 +342,7 @@ export function pedidoAoModelo(mensagens, { nivel = NIVEL_NORMAL, ultima = false
   };
   if (!ultima) {
     pedido.tools = soFicheiros ? [...FERRAMENTAS_DE_FICHEIROS] : [...FERRAMENTAS,
-      ...(comFicheiros ? FERRAMENTAS_DE_FICHEIROS : []), ...(comFichas ? [FERRAMENTA_PROCURAR] : [])];
+      ...(comFicheiros ? FERRAMENTAS_DE_FICHEIROS : []), ...(comFichas ? [FERRAMENTA_PROCURAR] : []), ...acoes];
   }
   return comNomesDoModelo(pedido);
 }
@@ -494,14 +494,17 @@ async function resultadoDe(chamada, { confirmar, pesquisar }) {
  *   tentativas de uma ronda que falhou pela rede ou pelo servidor (comTentativas);
  * - *corte(fluxo)*: porque parou um fluxo que acabou sem o fim ('sem_saldo', 'saldo_em_uso' ou null — o servidor
  *   di-lo pela rota do pedido): cortado pelo saldo, a resposta acaba em RespostaSemSaldo, com o texto que já
- *   tinha, e não se volta a pedir (falhaDoFluxo).
+ *   tinha, e não se volta a pedir (falhaDoFluxo);
+ * - *acoes*: as ações da app onde a janela está (acoes.js, 30/11/2026), {ferramentas, executar(nome, argumentos) →
+ *   o texto do resultado}: quem as executa (a janela) pede o «sim» da pessoa às que mudam dados.
  *
  * Uma resposta que anuncia um ficheiro que não fez (ou sem o formato pedido) tem uma ronda de reparação, como no
  * chat (ficheiros.js); se nem assim, acaba com o texto que o anunciava e o aviso.
  */
 export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar, aoEscrever, aoGastar, ficheiros,
   aoFicheiro, anexos, lingua, aoEtapa, sinal = null, esperar, semRede, aoSemRede, pedidoDaPessoa = '',
-  jaEntregues = [], corte = null }) {
+  jaEntregues = [], corte = null, acoes = null }) {
+  const nomesDasAcoes = new Set((acoes?.ferramentas || []).map((f) => f.function.name));
   const conversa = [...mensagens];
   // Os ficheiros desta resposta: o append_to_file só vale para eles.
   const feitos = [];
@@ -534,7 +537,7 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
     if (sinal?.aborted) throw new RespostaParada(escrito);
     const ultima = reparacao ? ronda >= reparacao.ate : ronda >= MAX_RONDAS;
     const pedido = pedidoAoModelo(conversa, { nivel, ultima, comFicheiros: !!ficheiros,
-      comFichas: !!anexos?.comFichas, soFicheiros: !!reparacao });
+      comFichas: !!anexos?.comFichas, soFicheiros: !!reparacao, acoes: acoes?.ferramentas || [] });
     const { fluxo, texto, chamadas, usage } = await comTentativas(async () => {
       const resposta = await pedir(pedido, sinal);
       let lido;
@@ -602,6 +605,16 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
           // A cópia editada é um ficheiro desta resposta, como os do create_file.
           if (r.ficheiro) aoFeito(ficheiroEditado(r.ficheiro, argumentos, anexos.autor), r.ficheiro.dados);
         }
+      } else if (nomesDasAcoes.has(chamada.function.name)) {
+        // Uma ação da app: argumentos que não são um objeto JSON não chegam à pessoa nem à app.
+        let argumentos;
+        try {
+          argumentos = JSON.parse(chamada.function.arguments || '{}');
+        } catch {
+          argumentos = null;
+        }
+        conteudo = argumentos && typeof argumentos === 'object' && !Array.isArray(argumentos)
+          ? await acoes.executar(chamada.function.name, argumentos) : erro('argumentos inválidos: não são um objeto JSON');
       } else {
         conteudo = await resultadoDe(chamada, { confirmar, pesquisar });
       }

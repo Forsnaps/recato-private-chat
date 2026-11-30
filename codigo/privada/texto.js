@@ -1,8 +1,8 @@
 // O texto das respostas do Recato no ecrã da conversa privada (saiu do
 // privada.js a 23/10/2026, para se testar). O modelo escreve em Markdown:
-// mostra-se o negrito, os títulos, as tabelas e as ligações http(s) das
-// «Fontes:» das pesquisas (25/10/2026), e o resto fica texto.
-// Escapa-se tudo antes, por isso nenhum HTML do modelo entra.
+// mostra-se o negrito, o itálico (28/11/2026), os títulos, as tabelas e as
+// ligações http(s) das «Fontes:» das pesquisas (25/10/2026), e o resto fica
+// texto. Escapa-se tudo antes, por isso nenhum HTML do modelo entra.
 
 export function escapar(texto) {
   return texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -10,10 +10,32 @@ export function escapar(texto) {
 
 const negrito = (texto) => texto.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 
+// O itálico: *assim*, _assim_ e, com negrito, ***assim*** (28/11/2026: no
+// Recato Code via-se «*qualquer*», com os asteriscos). Como no Markdown, a
+// marca só abre com um espaço, o princípio da linha ou uma pontuação de
+// abertura antes, só fecha com um espaço, o fim da linha ou uma pontuação
+// de fecho depois, e nunca com um espaço colado por dentro: «5 * 4 * 2»,
+// «*.py e *.js», «nome_do_ficheiro» e «__init__» ficam como estão. O «>»
+// antes e o «<» depois são os das nossas etiquetas (os do modelo chegam
+// escapados), para valer num título ou dentro de um negrito. Sem
+// «lookbehind», que o Safari só conhece desde o 16.4: isto também corre
+// na app do iPhone.
+const enfase = (marcas, sinal) => new RegExp(String.raw`(^|[\s>(\[{«"'“‘])${marcas}`
+  + String.raw`([^\s${sinal}](?:[^${sinal}]*[^\s${sinal}])?)${marcas}(?=$|[\s<)\]}»"'”’.,;:!?…])`, 'g');
+const NEGRITO_E_ITALICO = enfase(String.raw`\*\*\*`, '*');
+const ITALICO = enfase(String.raw`\*`, '*');
+const ITALICO_TRACO = enfase('_', '_');
+
+// O *assim* antes do negrito, para o «**» nunca abrir nem fechar um itálico;
+// o _assim_ depois, para valer também dentro de um negrito.
+const enfases = (texto) => negrito(texto
+  .replace(NEGRITO_E_ITALICO, '$1<strong><em>$2</em></strong>')
+  .replace(ITALICO, '$1<em>$2</em>')).replace(ITALICO_TRACO, '$1<em>$2</em>');
+
 // [nome](https://…): o endereço já vem escapado e nunca leva aspas nem
 // espaços, por isso não sai do atributo; abre fora do ecrã.
 const LIGACAO = /\[([^\]\n]+)\]\((https?:\/\/[^\s()"<>]+)\)/g;
-const emLinha = (texto) => negrito(texto).replace(LIGACAO,
+const emLinha = (texto) => enfases(texto).replace(LIGACAO,
   '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 
 // Uma linha de tabela («| a | b |») e a linha que separa o cabeçalho

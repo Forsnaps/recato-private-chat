@@ -42,6 +42,34 @@ test('os títulos e o negrito ficam como estavam', () => {
     '<strong>Resumo</strong>\nO <strong>prazo</strong> é amanhã.\n&lt;b&gt;não&lt;/b&gt;');
 });
 
+test('o itálico do modelo fica itálico, sem os asteriscos (28/11/2026, visto no Recato Code)', () => {
+  assert.equal(formatar('por isso *qualquer* -i ou -u arrasta os testes'),
+    'por isso <em>qualquer</em> -i ou -u arrasta os testes');
+  assert.equal(formatar('_isto_, e (*aquilo*).\n«*citação*»'),
+    '<em>isto</em>, e (<em>aquilo</em>).\n«<em>citação</em>»');
+  assert.equal(formatar('**Nota:** *isto* e ***aquilo***'),
+    '<strong>Nota:</strong> <em>isto</em> e <strong><em>aquilo</em></strong>');
+  assert.equal(formatar('**a *b* c** e **_d_**'), '<strong>a <em>b</em> c</strong> e <strong><em>d</em></strong>');
+  assert.equal(formatar('## Um *exemplo*'), '<strong>Um <em>exemplo</em></strong>');
+  assert.equal(formatar('| a |\n|---|\n| *b* |'),
+    '<div class="tabela"><table><thead><tr><th>a</th></tr></thead><tbody><tr><td><em>b</em></td></tr></tbody></table></div>');
+  assert.ok(formatar('[*Diário*](https://a.pt/_x_/y)').includes('href="https://a.pt/_x_/y"'), 'O endereço fica inteiro.');
+  assert.ok(formatar('[*Diário*](https://a.pt/_x_/y)').includes('><em>Diário</em></a>'));
+});
+
+test('contas, padrões e nomes com * ou _ não passam a itálico', () => {
+  for (const texto of ['Área = 5 * 4 * 2 m²', 'apaga os *.pyc e os *.log', 'o ficheiro __init__.py e nome_do_ficheiro',
+    '* um ponto da lista', '***', 'a*b*c', '* *', '_ _']) {
+    assert.equal(formatar(texto), texto);
+  }
+  assert.equal(formatar('x _a e _b_'), 'x _a e <em>b</em>', 'Fecha com a marca mais perto, como no Markdown.');
+});
+
+test('dentro do itálico o HTML do modelo também fica escapado', () => {
+  assert.equal(formatar('*<img src=x onerror=alert(1)>*'), '<em>&lt;img src=x onerror=alert(1)&gt;</em>');
+  assert.equal(formatar('_<script>alert(1)</script>_'), '<em>&lt;script&gt;alert(1)&lt;/script&gt;</em>');
+});
+
 test('as ligações http(s) das «Fontes:» passam a ligação, que abre fora do ecrã', () => {
   assert.equal(formatar('Fontes: [Diário da República](https://diariodarepublica.pt/dr/x?a=1&b=2), out. 2026'),
     'Fontes: <a href="https://diariodarepublica.pt/dr/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">'

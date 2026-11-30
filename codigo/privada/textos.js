@@ -98,6 +98,51 @@ export const TEXTOS = {
   faixa_web: ['Esta página vem do servidor do Recato: sem a extensão (ou a app) não consegues confirmar que é a publicada.',
               'This page comes from Recato\'s server: without the extension (or the app) you cannot confirm it is the published one.'],
   como_confirmar: ['Como confirmar', 'How to check'],
+  // Só na janela do Recato dentro do site de um programador (29/11/2026, TEXTOS_DA_JANELA): estão aqui porque os
+  // elementos deles vêm no index.html de todos os sítios, escondidos.
+  nao_autorizada: ['Este assistente não está autorizado nesta app.',
+                   'This assistant is not authorised in this app.'],
+  indisponivel: ['O assistente não está disponível de momento.', 'The assistant is not available right now.'],
+  fechar: ['Fechar', 'Close'],
+  funciona_com: ['Funciona com Recato', 'Powered by Recato'],
+  // As ações da app onde a janela está (30/11/2026, acoes.js): também só na janela. O aviso do topo quando a app as
+  // tem (a app vê os pedidos que o assistente lhe faz), o cartão do «sim» das que mudam dados e as linhas que ficam.
+  aviso_com_acoes: ['O que escreves aqui, e as imagens e os documentos que juntares, é cifrado neste browser e só é lido dentro da caixa-forte. Nem o Recato nem esta app conseguem ler a conversa. Quando o assistente precisa de dados desta app, pede-os à própria app, que vê só esse pedido (fica à vista aqui); antes de mudar alguma coisa na app, pergunta-te. A conversa não fica guardada: quando saíres desta página, desaparece. Se for preciso pesquisar na web, o assistente avisa-te antes: a pesquisa torna a conversa menos privada.',
+                    'What you write here, and the images and documents you add, is encrypted in this browser and only read inside the secure enclave. Neither Recato nor this app can read the chat. When the assistant needs data from this app, it asks the app itself, which only sees that request (shown here); before changing anything in the app, it asks you. The chat is not saved: when you leave this page, it is gone. If a web search is needed, the assistant warns you first: searching makes the chat less private.'],
+  app_titulo: ['O assistente quer fazer isto na app', 'The assistant wants to do this in the app'],
+  app_pergunta: ['Fazer isto na app?', 'Do this in the app?'],
+  app_fazer: ['Sim, fazer', 'Yes, do it'],
+  app_nao_fazer: ['Não fazer', 'Don\'t do it'],
+  a_consultar_a_app: ['A consultar a app…', 'Looking it up in the app…'],
+  a_fazer_na_app: ['A fazer na app…', 'Working in the app…'],
+  app_consultado: ['Consultado na app:', 'Looked up in the app:'],
+  app_a_fazer: ['A fazer na app:', 'Doing in the app:'],
+  app_feito: ['Feito na app:', 'Done in the app:'],
+  app_nao_feito: ['Não feito:', 'Not done:'],
+  app_falhou: ['A app não conseguiu:', 'The app couldn\'t do it:'],
+  // O «Parar» a meio de uma ação que muda dados: a janela deixa de esperar, mas a app pode acabá-la na mesma.
+  app_parado: ['Parado antes de a app responder (vê na app se ficou feito):',
+               'Stopped before the app replied (check in the app whether it was done):'],
+};
+// A janela do Recato dentro do site de um programador (29/11/2026): quem conversa é uma pessoa do site, que não tem
+// conta no Recato nem saldo — quem paga é a empresa. O que muda nela; o resto vem de TEXTOS_DO_BROWSER e de TEXTOS.
+export const TEXTOS_DA_JANELA = {
+  // Sem título na chave da empresa.
+  titulo: ['Assistente', 'Assistant'],
+  aviso: ['O que escreves aqui, e as imagens e os documentos que juntares, é cifrado neste browser e só é lido dentro da caixa-forte. Nem o Recato nem esta app o conseguem ler. A conversa não fica guardada: quando saíres desta página, desaparece. Se for preciso pesquisar na web, o assistente avisa-te antes: a pesquisa torna a conversa menos privada.',
+          'What you write here, and the images and documents you add, is encrypted in this browser and only read inside the secure enclave. Neither Recato nor this app can read it. The chat is not saved: when you leave this page, it is gone. If a web search is needed, the assistant warns you first: searching makes the chat less private.'],
+  fechar_o_separador: ['Podes fechar esta janela: a resposta continua e fica à tua espera neste browser.',
+                       'You can close this window: the response carries on and will be waiting for you in this browser.'],
+  sem_saldo: ['O assistente não está disponível de momento.', 'The assistant is not available right now.'],
+  sem_saldo_a_meio: ['Não consegui terminar: o assistente deixou de estar disponível de momento.',
+                     'I couldn\'t finish: the assistant is not available right now.'],
+  saldo_em_uso_espera: ['Há muitos pedidos ao mesmo tempo. Esta resposta continua quando houver vez…',
+                        'There are many requests at the same time. This reply will carry on when there is room…'],
+  saldo_em_uso_a_meio: ['Não consegui terminar: há muitos pedidos ao mesmo tempo. Daqui a pouco, pede «continua».',
+                        'I couldn\'t finish: there are many requests at the same time. In a moment, ask me to «continue».'],
+  maximo_nota: ['Melhor nos pedidos difíceis · até 1–2 min', 'Best for hard requests · up to 1–2 min'],
+  sem_sessao: ['Não foi possível abrir o assistente. Recarrega a página.',
+               'Could not open the assistant. Reload the page.'],
 };
 export const TEXTOS_DO_BROWSER = {
   aviso: ['O que escreves aqui, e as imagens e os documentos que juntares, é cifrado neste browser e só é lido dentro da caixa-forte. Nem o Recato o consegue ler. A conversa não fica guardada: quando fechares este separador, desaparece. Se for preciso pesquisar na web, o Recato avisa-te antes: a pesquisa torna a conversa menos privada.',

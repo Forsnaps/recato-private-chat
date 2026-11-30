@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { TEXTOS, TEXTOS_DO_BROWSER } from '../textos.js';
+import { TEXTOS, TEXTOS_DA_JANELA, TEXTOS_DO_BROWSER } from '../textos.js';
 
 test('cada texto pedido pelo ecrã existe, e cada texto daqui é usado no ecrã', () => {
   // As chaves do index.html (data-texto, data-titulo, data-rotulo, data-placeholder) e as do código (t('…')). Um
@@ -32,11 +32,47 @@ test('quanto pensa a conversa: «Normal» ou «Máximo», com o que custa, como 
 });
 
 test('cada texto existe em português e em inglês', () => {
-  for (const [chave, valor] of Object.entries({ ...TEXTOS, ...TEXTOS_DO_BROWSER })) {
-    assert.ok(Array.isArray(valor) && valor.length === 2, chave);
-    assert.ok(valor.every((texto) => typeof texto === 'string' && texto.trim()), chave);
+  for (const textos of [TEXTOS, TEXTOS_DO_BROWSER, TEXTOS_DA_JANELA]) {
+    for (const [chave, valor] of Object.entries(textos)) {
+      assert.ok(Array.isArray(valor) && valor.length === 2, chave);
+      assert.ok(valor.every((texto) => typeof texto === 'string' && texto.trim()), chave);
+    }
   }
   for (const chave of Object.keys(TEXTOS_DO_BROWSER)) assert.ok(TEXTOS[chave], `${chave} só no browser`);
+  for (const chave of Object.keys(TEXTOS_DA_JANELA)) assert.ok(TEXTOS[chave], `${chave} só na janela`);
+});
+
+test('a janela num site (29/11/2026): quem conversa não tem conta nem saldo no Recato', () => {
+  // Quem paga é a empresa do site: a pessoa nunca lê «saldo», nem que tem de carregar, nem «Voltar ao Recato».
+  for (const chave of ['sem_saldo', 'sem_saldo_a_meio', 'saldo_em_uso_espera', 'saldo_em_uso_a_meio', 'maximo_nota',
+    'indisponivel', 'nao_autorizada']) {
+    const [pt, en] = TEXTOS_DA_JANELA[chave] || TEXTOS[chave];
+    assert.doesNotMatch(pt, /saldo|carreg/i, chave);
+    assert.doesNotMatch(en, /balance|top up/i, chave);
+  }
+  assert.match(TEXTOS_DA_JANELA.aviso[0], /Nem o Recato nem esta app o conseguem ler/);
+  assert.match(TEXTOS_DA_JANELA.aviso[1], /Neither Recato nor this app can read it/);
+  assert.match(TEXTOS_DA_JANELA.aviso[0], /A conversa não fica guardada: quando saíres desta página, desaparece\./);
+  assert.match(TEXTOS_DA_JANELA.aviso[1], /The chat is not saved: when you leave this page, it is gone\./);
+  assert.match(TEXTOS_DA_JANELA.aviso[0], /menos privada/);
+  assert.deepEqual(TEXTOS.funciona_com, ['Funciona com Recato', 'Powered by Recato']);
+  assert.match(TEXTOS_DA_JANELA.sem_sessao[0], /Recarrega a página/);
+});
+
+test('na janela num site, as imagens e os vídeos não existem, sem mandar para uma conversa do Recato', () => {
+  const codigo = readFileSync(new URL('../privada.js', import.meta.url), 'utf8');
+  const sistema = codigo.slice(codigo.indexOf('const SISTEMA = PT'), codigo.indexOf("'not sure.") + 400);
+  const junto = [...sistema.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1]).join('');
+  // Desde a noite de 29/11/2026 a janela é para apps, não sites (decisão do Pedro).
+  for (const frase of ['numa janela de conversa privada dentro da app de uma empresa: ',
+    'Não crias imagens nem vídeos: essa função não existe nesta conversa, porque levaria o pedido para fora da '
+      + 'caixa-forte. Se to pedirem, diz numa frase que ela não existe aqui; depois ajuda no que der sem ela. ',
+    "in a private chat window inside a company\\'s app: ",
+    'You do not create images or videos: that function does not exist in this chat, because it would take the '
+      + 'request out of the secure enclave. If asked, say in one sentence that it does not exist here; then help as '
+      + 'far as you can without it. ']) {
+    assert.ok(junto.includes(frase), frase.slice(0, 40));
+  }
 });
 
 test('antes de pesquisar: avisa que a conversa fica menos privada, diz porquê e pergunta', () => {
@@ -118,5 +154,32 @@ test('imagens e vídeos: diz que não existem na conversa privada e como os ter 
     + 'it, the user can close this screen and ask in a normal Recato conversation; then help as far as you can '
     + 'without it.']) {
     assert.ok(junto.includes(frase), frase.slice(0, 40));
+  }
+});
+
+test('as ações da app (30/11/2026): o aviso diz que a app vê os pedidos do assistente, e o «sim» antes de mudar', () => {
+  const [pt, en] = TEXTOS.aviso_com_acoes;
+  // O resto do aviso da janela fica igual: o que muda é a frase da app.
+  assert.match(pt, /Nem o Recato nem esta app conseguem ler a conversa\./);
+  assert.match(en, /Neither Recato nor this app can read the chat\./);
+  assert.match(pt, /pede-os à própria app, que vê só esse pedido \(fica à vista aqui\)/);
+  assert.match(en, /asks the app itself, which only sees that request \(shown here\)/);
+  assert.match(pt, /antes de mudar alguma coisa na app, pergunta-te/);
+  assert.match(en, /before changing anything in the app, it asks you/);
+  assert.match(pt, /A conversa não fica guardada: quando saíres desta página, desaparece\./);
+  assert.match(pt, /menos privada/);
+  assert.match(en, /less private/);
+  assert.deepEqual(TEXTOS.app_fazer, ['Sim, fazer', 'Yes, do it']);
+  assert.deepEqual(TEXTOS.app_nao_fazer, ['Não fazer', 'Don\'t do it']);
+  for (const chave of ['app_consultado', 'app_a_fazer', 'app_feito', 'app_nao_feito', 'app_falhou', 'app_parado']) {
+    assert.ok(TEXTOS[chave].every((texto) => texto.endsWith(':')), `${chave}: a linha acaba com «:» antes da ação`);
+  }
+  // O «Parar» a meio de uma ação que muda dados (30/11/2026, sem prazo): a app pode acabá-la na mesma.
+  assert.deepEqual(TEXTOS.app_parado, ['Parado antes de a app responder (vê na app se ficou feito):',
+    'Stopped before the app replied (check in the app whether it was done):']);
+  // Quem paga é a empresa da app: nada de saldo nestas frases.
+  for (const chave of Object.keys(TEXTOS).filter((c) => c.startsWith('app_') || c === 'aviso_com_acoes')) {
+    assert.doesNotMatch(TEXTOS[chave][0], /saldo|carreg/i, chave);
+    assert.doesNotMatch(TEXTOS[chave][1], /balance|top up/i, chave);
   }
 });

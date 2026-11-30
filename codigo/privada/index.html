@@ -13,8 +13,11 @@
 <div class="app">
   <header class="topo">
     <div class="linha-topo">
+      <!-- Só na janela do Recato dentro de um site (29/11/2026): o logótipo da empresa e o «×». -->
+      <img id="logotipo" alt="" width="32" height="32" hidden>
       <a class="botao pequeno secundario voltar" id="voltar-ao-recato" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg><span data-texto="voltar_ao_recato">Voltar ao Recato</span></a>
       <div class="titulo" data-texto="titulo">Conversa privada</div>
+      <button type="button" id="fechar-janela" data-titulo="fechar" data-rotulo="fechar" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="estado" id="estado" data-texto="a_verificar">A verificar a caixa-forte…</div>
     <div class="faixa" id="faixa" hidden><span data-texto="faixa_web">Esta página vem do servidor do Recato: sem a extensão (ou a app) não consegues confirmar que é a publicada.</span> <a href="confirmar.html" id="como-confirmar" target="_blank" rel="noopener" data-texto="como_confirmar">Como confirmar</a></div>
@@ -42,6 +45,7 @@
     <button type="submit" id="enviar" data-texto="enviar" disabled>Enviar</button>
     <button type="button" id="parar" data-texto="parar" hidden>Parar</button>
   </form>
+  <p id="funciona-com" hidden><a href="https://recato.ai" target="_blank" rel="noopener" data-texto="funciona_com">Funciona com Recato</a></p>
 </div>
 <script type="module" src="privada.js" integrity="{{SRI_PRIVADA}}"></script>
 </body>

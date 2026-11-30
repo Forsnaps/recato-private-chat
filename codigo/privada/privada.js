@@ -40,10 +40,14 @@
 import { PrivatemodeAI } from 'privatemode-ai';
 
 import {
+  ferramentasDasAcoes, linhasDosArgumentos, PREFIXO_DAS_ACOES, regrasDasAcoes, resultadoDaAcao, resumoDosArgumentos,
+} from './acoes.js';
+import {
   comOsAnexos, deBase64, eDocumento, fazerFichas, ferramentaDosAnexos, ficheirosParaLer, LIMITES_DOS_ANEXOS,
   lerAnexos, lerAsPaginas, MAX_TOKENS_DAS_FICHAS, originaisParaGuardar, REGRA_DAS_FICHAS, temFichas, textoDosAnexos,
   textoDosAnexosComFicha,
 } from './anexos.js';
+import { corPorCima, corValida, siteAutorizado } from './aspeto.js';
 import { b64, de64 } from './bytes.js';
 import { criarEsperas, fluxoGuardado, quandoAVista } from './espera.js';
 import { avisos, eDaRede } from './falhas.js';
@@ -52,16 +56,16 @@ import { MAX_IMAGENS_POR_PEDIDO, paraOModelo, prepararImagem } from './imagens.j
 import { desenharPaginas } from './paginas.js';
 import { armazemIndexedDB, enderecoDoRecato, linguaDaLigacao } from './navegador.js';
 import {
-  blocoDaData, comTentativas, confirmacaoDaConversa, desistiuEmBaixo, eSaldoEmUso, esperarComSinal, lerFluxo, MODELO,
-  MODELO_DAS_IMAGENS, nivelDa, NIVEL_MAXIMO, NIVEL_NORMAL, REGRAS_DA_PESQUISA, responder, RespostaParada,
-  RespostaSemSaldo,
+  blocoDaData, comTentativas, confirmacaoDaConversa, desistiuEmBaixo, eSaldoEmUso, esperarComSinal,
+  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_MAXIMO, NIVEL_NORMAL, REGRAS_DA_PESQUISA, responder,
+  RespostaParada, RespostaSemSaldo,
 } from './pesquisa.js';
 import { criarPlataforma } from './plataforma.js';
 import { criarPython } from './python.js';
 import { criarServidor } from './servidor.js';
-import { teclaDaCaixa } from './teclas.js';
+import { escFechaAJanela, teclaDaCaixa } from './teclas.js';
 import { formatar } from './texto.js';
-import { TEXTOS, TEXTOS_DO_BROWSER } from './textos.js';
+import { TEXTOS, TEXTOS_DA_JANELA, TEXTOS_DO_BROWSER } from './textos.js';
 
 // Os erros deste ecrã que ninguém apanhar, desde já: saem quando houver sessão (arrancar).
 avisos.escutar();
@@ -78,11 +82,16 @@ const RENOVAR_ANTES_S = 3600;
 // Recato ou uma app antigos), a do browser ou do telemóvel.
 const PT = /^pt\b/i.test(linguaDaLigacao() || navigator.language || '');
 const plataforma = criarPlataforma();
-const t = (chave) => ((plataforma.onde !== 'app' && TEXTOS_DO_BROWSER[chave]) || TEXTOS[chave])[PT ? 0 : 1];
+// Na janela do Recato num site (29/11/2026), quem conversa é uma pessoa do site, sem conta no Recato.
+const NA_JANELA = plataforma.onde === 'janela';
+const t = (chave) => ((NA_JANELA && TEXTOS_DA_JANELA[chave])
+  || (plataforma.onde !== 'app' && TEXTOS_DO_BROWSER[chave]) || TEXTOS[chave])[PT ? 0 : 1];
 const LINGUA = PT ? 'pt' : 'en';
 
 const SISTEMA = PT
-  ? 'Tu és o Recato, um assistente de IA de uma empresa portuguesa, numa conversa privada: '
+  ? 'Tu és o Recato, um assistente de IA de uma empresa portuguesa, '
+    // Na janela (29/11/2026), dentro da app de uma empresa: desde a noite de 29/11 a janela é para apps, não sites.
+    + (NA_JANELA ? 'numa janela de conversa privada dentro da app de uma empresa: ' : 'numa conversa privada: ')
     + 'o que o utilizador escreve só é lido dentro de uma caixa-forte verificável. Responde em '
     + 'português de Portugal (nunca do Brasil), salvo pedido noutra língua. Sê claro e direto. '
     + 'Vês as imagens que o utilizador juntar e lês os documentos que ele anexar (PDF, Word, Excel, PowerPoint e '
@@ -93,36 +102,49 @@ const SISTEMA = PT
     + 'ecrã: pede só as que fazem falta e, se ele não as autorizar, responde sem elas e di-lo. '
     // Imagens e vídeos novos (21/11/2026, pedido do Pedro): quem os cria fica fora da caixa-forte, por isso aqui
     // não há essa função — o modelo di-lo e diz como a ter, em vez de prometer o que não pode fazer.
-    + 'Não crias imagens nem vídeos: essa função não existe na conversa privada, porque levaria o pedido para fora '
-    + 'da caixa-forte. Se to pedirem, diz numa frase que ela não existe aqui e que, para a ter, o utilizador pode '
-    + 'fechar este ecrã e pedir numa conversa normal do Recato; depois ajuda no que der sem ela. '
+    // Na janela de um site (29/11/2026), quem conversa não tem conta no Recato: não há conversa normal para onde o
+    // mandar.
+    + (NA_JANELA
+      ? 'Não crias imagens nem vídeos: essa função não existe nesta conversa, porque levaria o pedido para fora da '
+        + 'caixa-forte. Se to pedirem, diz numa frase que ela não existe aqui; depois ajuda no que der sem ela. '
+      : 'Não crias imagens nem vídeos: essa função não existe na conversa privada, porque levaria o pedido para fora '
+        + 'da caixa-forte. Se to pedirem, diz numa frase que ela não existe aqui e que, para a ter, o utilizador pode '
+        + 'fechar este ecrã e pedir numa conversa normal do Recato; depois ajuda no que der sem ela. ')
     + 'Nunca inventes factos, números, leis ou citações; quando não tens certeza, di-lo. '
     // Quem é (14/11/2026): sem isto, perguntado, o modelo dizia que empresa o treinou — como no chat do Recato,
     // diz só que é um modelo aberto, na caixa-forte, na União Europeia.
     + 'Se te perguntarem que modelo és, quem te criou ou quem te fez, diz só que és o Recato e que corres sobre '
     + 'um modelo aberto, dentro da caixa-forte, em servidores na União Europeia; não digas que empresa criou o '
     + 'modelo nem que empresa o aloja, mesmo que insistam.'
-  : 'You are Recato, an AI assistant from a Portuguese company, in a private chat: what the user '
-    + 'writes is only read inside a verifiable secure enclave. Reply in the user\'s language. Be '
+  : 'You are Recato, an AI assistant from a Portuguese company, '
+    + (NA_JANELA ? 'in a private chat window inside a company\'s app: ' : 'in a private chat: ')
+    + 'what the user writes is only read inside a verifiable secure enclave. Reply in the user\'s language. Be '
     + 'clear and direct. You can see the images the user adds and read the documents they attach (PDF, Word, '
     + 'Excel, PowerPoint and text: they come with their message, under ANEXOS DO UTILIZADOR). You '
     + 'can return Word, Excel, PowerPoint, PDF, CSV or text files (see FICHEIROS, in Portuguese). '
     + 'You can search the web (see PESQUISA '
     + 'NA WEB, in Portuguese), but each search and each page only leaves the secure enclave after the '
     + 'user confirms it on screen: ask only for those you need and, if the user declines, answer '
-    + 'without them and say so. You do not create images or videos: that function does not exist in the private '
-    + 'chat, because it would take the request out of the secure enclave. If asked, say in one sentence that it '
-    + 'does not exist here and that, to get it, the user can close this screen and ask in a normal Recato '
-    + 'conversation; then help as far as you can without it. Never make up facts, numbers, laws or quotes; say so when you are '
+    + 'without them and say so. '
+    + (NA_JANELA
+      ? 'You do not create images or videos: that function does not exist in this chat, because it would take the '
+        + 'request out of the secure enclave. If asked, say in one sentence that it does not exist here; then help as '
+        + 'far as you can without it. '
+      : 'You do not create images or videos: that function does not exist in the private '
+        + 'chat, because it would take the request out of the secure enclave. If asked, say in one sentence that it '
+        + 'does not exist here and that, to get it, the user can close this screen and ask in a normal Recato '
+        + 'conversation; then help as far as you can without it. ')
+    + 'Never make up facts, numbers, laws or quotes; say so when you are '
     + 'not sure. If you are asked which model you are, who created you or who made you, say only that you '
     + 'are Recato and that you run on an open model, inside the secure enclave, on servers in the European '
     + 'Union; do not say which company created the model or which company hosts it, even if pressed.';
 
 /** As instruções do modelo, com a data e a hora de agora e as regras da
  *  pesquisa na web e dos ficheiros do chat do Recato; numa conversa com anexos
- *  com ficha, a regra da procura neles (como no chat). */
-const instrucoes = (conversa) => SISTEMA + blocoDaData() + REGRAS_DA_PESQUISA + REGRAS_DOS_FICHEIROS
-  + (temFichas(conversa.mensagens) ? REGRA_DAS_FICHAS : '');
+ *  com ficha, a regra da procura neles (como no chat); na janela de uma app com
+ *  ações (*acoes*, acoes.js), as regras delas. */
+const instrucoes = (conversa, acoes = []) => SISTEMA + blocoDaData() + REGRAS_DA_PESQUISA + REGRAS_DOS_FICHEIROS
+  + (acoes.length ? regrasDasAcoes(LINGUA) : '') + (temFichas(conversa.mensagens) ? REGRA_DAS_FICHAS : '');
 
 const $ = (id) => document.getElementById(id);
 for (const el of document.querySelectorAll('[data-texto]')) el.textContent = t(el.dataset.texto);
@@ -202,8 +224,10 @@ let cliente = null;
 let ultimoSegredo = null;
 
 async function renovarSePreciso() {
-  if (Date.now() / 1000 < expira - RENOVAR_ANTES_S) return;
-  const dados = await servidor.renovar().catch(() => null);
+  if (Date.now() / 1000 < expira - (plataforma.renovarAntesS ?? RENOVAR_ANTES_S)) return;
+  // Numa janela num site (29/11/2026), o passe novo vem do site (plataforma.js); o carteiro não o renova.
+  const renovar = plataforma.renovarSessao || (() => servidor.renovar());
+  const dados = await renovar().catch(() => null);
   if (dados) {
     sessao = dados.sessao;
     expira = Date.now() / 1000 + dados.prazo;
@@ -213,15 +237,126 @@ async function renovarSePreciso() {
 // ── a conversa ───────────────────────────────────────────────────────
 
 let atual = { mensagens: [], nivelMaximo: false };
-/** O «sim/não» de um pedido de pesquisa à espera da pessoa. */
+/** O «sim/não» de um pedido de pesquisa (ou de uma ação da app) à espera da pessoa. */
 let confirmacaoPendente = null;
+
+// ── as ações da app onde a janela está (acoes.js, 30/11/2026) ───────────
+
+/** As ações que a app oferece: a última lista que o carregador deu. */
+let acoesDaApp = [];
+/** Se o carregador responde à lista: null antes da 1.ª vez; false se não respondeu (um carregador de antes das
+ *  ações) — e não se volta a perguntar, para não atrasar cada resposta. */
+let carregadorComAcoes = null;
+
+/** O aviso do topo: na janela de uma app com ações, diz que a app vê os pedidos que o assistente lhe faz. */
+const textoDoAviso = () => t(NA_JANELA && acoesDaApp.length ? 'aviso_com_acoes' : 'aviso');
+
+/** As ações da app, perguntadas ao carregador antes de cada resposta: a app pode trocá-las quando quiser. Fora da
+ *  janela, nenhuma. Se ele já respondeu antes e agora não (a página ocupada), ficam as que ele deu da última vez. */
+async function lerAsAcoesDaApp() {
+  if (!NA_JANELA || carregadorComAcoes === false) return [];
+  const lista = await plataforma.acoesDaApp();
+  if (lista === null) {
+    if (carregadorComAcoes === null) carregadorComAcoes = false;
+    return acoesDaApp;
+  }
+  carregadorComAcoes = true;
+  acoesDaApp = lista;
+  // O aviso muda com elas (menos com a janela parada, que mostra porquê).
+  const aviso = document.querySelector('#mensagens .aviso');
+  if (aviso && !document.documentElement.classList.contains('janela-parada')) aviso.textContent = textoDoAviso();
+  return acoesDaApp;
+}
+
+/** A linha que fica na conversa com o que se pediu à app (*acao*, com os *argumentos*), por cima da resposta: o que se
+ *  consultou, o que se fez, o que a pessoa não deixou fazer ou o que a app não conseguiu. Devolve-a, para mudar. */
+function linhaDaAcao(acao, argumentos, chave, resposta, linha = null) {
+  const resumo = resumoDosArgumentos(acao, argumentos, LINGUA);
+  const classe = `pedido-web pedido-app feito${chave === 'app_nao_feito' || chave === 'app_falhou' ? ' recusado' : ''}`;
+  // O estado, para o desenho: consultado, a_fazer, feito, nao_feito ou falhou.
+  const estadoDaLinha = chave.replace(/^app_/, '');
+  const conteudo = el('span', { classe: 'pedido-linha-texto' },
+    el('span', { classe: 'pedido-linha-estado' }, `${t(chave)} `),
+    el('strong', { classe: 'pedido-linha-acao' }, acao.titulo),
+    resumo ? ` (${resumo})` : '');
+  if (linha) {
+    linha.replaceChildren(conteudo);
+    linha.className = classe;
+    linha.dataset.estado = estadoDaLinha;
+    return linha;
+  }
+  const nova = el('p', { classe, 'data-estado': estadoDaLinha }, conteudo);
+  if ($('mensagens').contains(resposta)) $('mensagens').insertBefore(nova, resposta);
+  return nova;
+}
+
+/** Pergunta à pessoa, por cima da resposta em curso (*resposta*), se a ação da app que muda dados (*acao*, com os
+ *  *argumentos* que o modelo deu) se pode fazer: mostra o que vai levar e espera pelo «sim» ou pelo «não». Devolve
+ *  {sim, linha} — a linha que fica no lugar do cartão. O «Parar» é um «não». */
+function confirmarAcao(acao, argumentos, resposta) {
+  if (!$('mensagens').contains(resposta)) return Promise.resolve({ sim: false, linha: null });
+  return new Promise((resolver) => {
+    const decidir = (sim) => {
+      confirmacaoPendente = null;
+      plataforma.avisarEspera?.(false);
+      const linha = linhaDaAcao(acao, argumentos, sim ? 'app_a_fazer' : 'app_nao_feito', resposta);
+      cartao.replaceWith(linha);
+      resolver({ sim, linha });
+    };
+    confirmacaoPendente = decidir;
+    const dados = linhasDosArgumentos(acao, argumentos, LINGUA);
+    const cartao = el('div', { classe: 'pedido-web pedido-app', role: 'group', 'aria-label': t('app_titulo') },
+      el('p', { classe: 'pedido-titulo' }, t('app_titulo')),
+      el('p', { classe: 'pedido-acao' }, acao.titulo),
+      dados.length ? el('dl', { classe: 'pedido-dados' },
+        ...dados.flatMap(({ rotulo, valor }) => [el('dt', {}, rotulo), el('dd', {}, valor)])) : null,
+      el('p', { classe: 'pedido-pergunta' }, t('app_pergunta')),
+      el('div', { classe: 'botoes' },
+        botao(t('app_fazer'), () => decidir(true), 'pequeno'),
+        botao(t('app_nao_fazer'), () => decidir(false), 'pequeno secundario')));
+    $('mensagens').insertBefore(cartao, resposta);
+    cartao.scrollIntoView({ block: 'end' });
+    plataforma.avisarEspera?.(true);
+  });
+}
+
+/** As ações da app para uma resposta (responder, em pesquisa.js): as ferramentas do modelo e quem as faz — as que
+ *  mudam dados só com o «sim» da pessoa (confirmarAcao), todas pelo carregador, na página da app. Na *resposta* fica a
+ *  etapa; o *sinal* é o «Parar». */
+function acoesDaResposta(acoes, resposta, sinal) {
+  return {
+    ferramentas: ferramentasDasAcoes(acoes, LINGUA),
+    executar: async (nome, argumentos) => {
+      const acao = acoes.find((a) => `${PREFIXO_DAS_ACOES}${a.nome}` === nome);
+      if (!acao) return resultadoDaAcao({ ok: false, erro: 'desconhecida' });
+      let linha = null;
+      if (!acao.soLeitura) {
+        const decisao = await confirmarAcao(acao, argumentos, resposta);
+        if (!decisao.sim) return resultadoDaAcao({ ok: false, erro: 'recusada' });
+        ({ linha } = decisao);
+      }
+      mostrar(resposta, t(acao.soLeitura ? 'a_consultar_a_app' : 'a_fazer_na_app'));
+      // Sem prazo (30/11/2026): espera-se o que a app levar. Com o «Parar» a meio de uma que muda dados, a app pode
+      // acabá-la na mesma, e a linha di-lo.
+      const feito = await plataforma.fazerNaApp(acao.nome, argumentos, { confirmada: !acao.soLeitura, sinal })
+        .catch((e) => {
+          if (linha) linhaDaAcao(acao, argumentos, 'app_parado', resposta, linha);
+          throw e;
+        });
+      const ok = feito?.ok === true;
+      linhaDaAcao(acao, argumentos, !ok ? 'app_falhou' : acao.soLeitura ? 'app_consultado' : 'app_feito', resposta,
+        linha);
+      return resultadoDaAcao(feito);
+    },
+  };
+}
 
 function mostrarConversa(conversa) {
   // Trocar de conversa com uma pesquisa por confirmar é um «não»: a resposta
   // da outra conversa acaba sem ela e o «Enviar» volta.
   confirmacaoPendente?.(false);
   atual = conversa;
-  $('mensagens').replaceChildren(el('p', { classe: 'aviso' }, t('aviso')));
+  $('mensagens').replaceChildren(el('p', { classe: 'aviso' }, textoDoAviso()));
   for (const m of conversa.mensagens) {
     mensagem(m.papel, m.texto, { imagens: m.imagens || [], ficheiros: m.ficheiros || [], anexos: m.anexos || [] });
   }
@@ -756,19 +891,23 @@ async function enviar(texto, { maximo = false, imagens = [], documentos = [] } =
       const erro = await lerOsDocumentos(conversa, minha, documentos, caixa, sinal);
       if (erro) return { erro };
     }
+    // As ações da app onde a janela está (30/11/2026): as de agora, que a app pode ter trocado.
+    const acoes = await lerAsAcoesDaApp();
+    if (sinal.aborted) throw new RespostaParada();
     // As imagens das últimas mensagens vão ao Flash; o pedido diz se vão. O
     // texto dos documentos vai como no chat (comOsAnexos).
-    const { mensagens, bytesImagens } = paraOModelo(instrucoes(conversa), comOsAnexos(conversa.mensagens));
+    const { mensagens, bytesImagens } = paraOModelo(instrucoes(conversa, acoes), comOsAnexos(conversa.mensagens));
     mostrar(caixa, bytesImagens ? t('a_ver_imagens') : nivel === NIVEL_MAXIMO ? t('a_pensar_maximo') : '…');
-    return { mensagens, bytesImagens };
+    return { mensagens, bytesImagens, acoes };
   } });
 }
 
 /**
  * Uma resposta, do 1.º pedido ao fim, com o «Parar»: *preparar(sinal)* devolve
- * {mensagens, bytesImagens} para o modelo (ou {erro}, a mostrar); *espera* é a
- * dela (criarEspera). Acabada — mostrada, parada ou falhada de vez —, deixa de
- * esperar por quem fechou o ecrã. *trincada*: quem chama já tem o trinco dela.
+ * {mensagens, bytesImagens, acoes} para o modelo (ou {erro}, a mostrar; *acoes*:
+ * as da app, na janela); *espera* é a dela (criarEspera). Acabada — mostrada,
+ * parada ou falhada de vez —, deixa de esperar por quem fechou o ecrã.
+ * *trincada*: quem chama já tem o trinco dela.
  */
 async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, trincada = false }) {
   aResponder = true;
@@ -790,8 +929,10 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
       }
       ({ bytesImagens } = preparado);
       espera.bytesImagens = bytesImagens;
+      const acoes = preparado.acoes || [];
       await renovarSePreciso();
       const resposta = await responder({
+        acoes: acoes.length ? acoesDaResposta(acoes, caixa, sinal) : null,
         mensagens: preparado.mensagens,
         nivel: nivelDa(conversa),
         pedir: espera.pedir,
@@ -893,7 +1034,8 @@ async function retomar(registo) {
   const caixa = mensagem('recato', '…');
   const espera = criarEspera(conversa, { id: registo.id, ficheiros, retomar: registo.ronda });
   await correrResposta(conversa, caixa, { ficheiros, espera, trincada: true,
-    preparar: async () => ({ mensagens: registo.ronda.mensagens, bytesImagens: registo.bytesImagens || 0 }) });
+    preparar: async () => ({ mensagens: registo.ronda.mensagens, bytesImagens: registo.bytesImagens || 0,
+      acoes: await lerAsAcoesDaApp() }) });
 }
 
 /** As respostas que ficaram à espera neste aparelho (o ecrã fechou a meio): uma de cada vez. Se outro separador está
@@ -940,6 +1082,67 @@ function esquecerOHistorico() {
   if (tinha) linha(t('historico_apagado'), [['OK', () => linha(null)]]);
 }
 
+// ── a janela do Recato dentro do site de um programador (29/11/2026) ──
+
+/** O topo da janela: o «×» que fecha o painel no site (carregador.js) e o «Funciona com Recato». */
+function prepararAJanela() {
+  document.documentElement.classList.add('na-janela');
+  $('fechar-janela').hidden = false;
+  $('fechar-janela').addEventListener('click', () => plataforma.avisarOSite('fechar'));
+  // O Esc também fecha o painel com o foco cá dentro (o da app não chega ao <iframe>); o menu do nível fecha primeiro.
+  document.addEventListener('keydown', (evento) => {
+    if (escFechaAJanela(evento, { menuAberto: !$('menu-nivel').hidden })) plataforma.avisarOSite('fechar');
+  });
+  $('funciona-com').hidden = false;
+}
+
+/** A janela não abre aqui (*motivo*, um texto: 'sem_sessao', 'nao_autorizada' ou 'indisponivel'): diz porquê e não
+ *  vai à caixa-forte. A caixa de escrita fica desligada (só se liga quando a caixa-forte está verificada). */
+function pararAJanela(motivo) {
+  document.documentElement.classList.add('janela-parada');
+  estado(t(motivo), 'erro');
+  // O aviso de privacidade dá lugar à mesma frase, no meio da janela (estilo.css, .janela-parada).
+  document.querySelector('#mensagens .aviso').textContent = t(motivo);
+}
+
+/** O título, a cor e o logótipo da empresa (a chave dela, no Recato). */
+function aplicarAspeto(aspeto) {
+  const raiz = document.documentElement;
+  const cor = corValida(aspeto.cor);
+  raiz.style.setProperty('--cor-da-janela', cor);
+  raiz.style.setProperty('--sobre-cor-da-janela', corPorCima(cor));
+  const titulo = (typeof aspeto.titulo === 'string' && aspeto.titulo.trim()) || t('titulo');
+  document.querySelector('.titulo').textContent = titulo;
+  document.title = titulo;
+  // Só imagens em data: (o CSP do ecrã não deixa outras): é assim que o Recato as manda.
+  if (typeof aspeto.logotipo === 'string' && aspeto.logotipo.startsWith('data:image/')) {
+    $('logotipo').src = aspeto.logotipo;
+    $('logotipo').hidden = false;
+  }
+}
+
+/** O aspeto da empresa e se a janela pode abrir aqui: o site onde está tem de ser um dos que a chave autoriza, e a
+ *  conta tem de ter saldo (o único limite da janela). Senão diz porquê, sem ir à caixa-forte. */
+async function aJanelaPodeAbrir() {
+  let aspeto;
+  try {
+    aspeto = await servidor.aspeto();
+  } catch {
+    pararAJanela('sem_sessao');
+    return false;
+  }
+  aplicarAspeto(aspeto);
+  if (!siteAutorizado(aspeto.sites, plataforma.site)) {
+    pararAJanela('nao_autorizada');
+    return false;
+  }
+  if (!aspeto.disponivel) {
+    pararAJanela('indisponivel');
+    return false;
+  }
+  return true;
+}
+
 // ── o arranque ───────────────────────────────────────────────────────
 
 async function arrancar() {
@@ -950,15 +1153,19 @@ async function arrancar() {
   // «Voltar ao Recato» (pedido do Pedro, 27/10/2026): no browser, o mesmo
   // separador volta às conversas normais da conta. Na app não aparece: o
   // «voltar» do Android fecha este ecrã, e uma ligação para fora abria o browser.
+  // Na janela de um site também não: quem conversa não tem conta no Recato.
   $('voltar-ao-recato').href = enderecoDoRecato(null);
-  $('voltar-ao-recato').hidden = plataforma.onde === 'app';
+  $('voltar-ao-recato').hidden = plataforma.onde === 'app' || NA_JANELA;
+  if (NA_JANELA) prepararAJanela();
   // A sessão e o endereço do carteiro vêm do Recato aberto com a conta
-  // (/fs_chat/privada/sessao), pela app, pela extensão ou pela ligação.
+  // (/fs_chat/privada/sessao), pela app, pela extensão ou pela ligação; na
+  // janela de um site, é o passe que o site pôs na ligação.
   let dados;
   try {
     dados = await plataforma.pedirSessao();
   } catch {
-    estado(t('sem_sessao'), 'erro');
+    if (NA_JANELA) pararAJanela('sem_sessao');
+    else estado(t('sem_sessao'), 'erro');
     return;
   }
   $('voltar-ao-recato').href = enderecoDoRecato(dados.carteiro);
@@ -966,6 +1173,9 @@ async function arrancar() {
   expira = Date.now() / 1000 + (dados.prazo || 0);
   servidor = criarServidor(dados.carteiro, () => sessao);
   avisos.ligar((campos) => servidor.avisarFalha(campos));
+  if (NA_JANELA && !(await aJanelaPodeAbrir())) return;
+  // As ações da app (30/11/2026): perguntadas já, para o aviso do topo dizer logo se a app as tem.
+  if (NA_JANELA) lerAsAcoesDaApp().catch(() => {});
   cliente = new PrivatemodeAI({
     auth: () => ({ type: 'apiKey', value: sessao }),
     apiBaseURL: dados.carteiro,

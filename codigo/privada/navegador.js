@@ -4,6 +4,7 @@
 // browser (espera.js) com uma chave que o próprio browser cria e não deixa
 // copiar (WebCrypto, não exportável, guardada no IndexedDB desta origem).
 // Até 19/11/2026 fechava também a cópia da chave do histórico, que saiu.
+import { acoesValidas, MENSAGENS_DAS_ACOES } from './acoes.js';
 import { aleatorio, b64, de64 } from './bytes.js';
 
 const SESSAO_DO_SEPARADOR = 'privada.sessao';
@@ -76,6 +77,128 @@ export function linguaDaLigacao(janela = globalThis) {
     return lingua || janela.sessionStorage.getItem(LINGUA_DO_SEPARADOR);
   } catch {
     return lingua;
+  }
+}
+
+// ── a janela do Recato dentro do site de um programador (29/11/2026) ──
+// O carregador que o programador põe no site (carregador.js) abre este ecrã num <iframe>, com o passe depois do «#»
+// (sessaoDaLigacao). O passe vale uma hora: antes de acabar, a janela pede outro ao site, que o pede ao servidor do
+// programador, que o pede ao Recato com a chave (fs_chat_autonomo, controllers/janela.py) — é o programador quem
+// decide quem conversa, e o carteiro não renova passes.
+
+/** As mensagens entre a janela e o site. */
+export const MENSAGENS_DA_JANELA = { passe: 'recato-janela:passe', fechar: 'recato-janela:fechar' };
+/** Quanto se espera pelo passe novo que se pede ao site (ms). */
+export const PRAZO_DO_PASSE_DO_SITE_MS = 20_000;
+
+/** O site onde a janela está: a origem da página que a tem dentro, como o próprio browser a diz
+ *  (location.ancestorOrigins, no Chrome e no Safari) ou, no Firefox, pela página que a abriu (document.referrer: o
+ *  carregador pede-a com referrerpolicy="origin"). A página aberta sozinha, fora de um site: null. */
+export function siteDaJanela(janela = globalThis) {
+  if (janela.top === janela.self) return null;
+  const antepassados = janela.location.ancestorOrigins;
+  if (antepassados?.length) return antepassados[0];
+  try {
+    const origem = new URL(janela.document.referrer).origin;
+    return origem === 'null' ? null : origem;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Um pedido ao *site* onde a janela está (o carregador, carregador.js): manda {...dados, tipo, numero} e devolve a
+ * resposta dele. Só vale a resposta do próprio site (a janela de cima, com a origem dele) a este pedido (*numero*). Com
+ * *prazoMs* e sem ela ao fim dele, erro *erroDoPrazo* (sem *prazoMs*, espera o que for preciso); com o *sinal* parado
+ * (o «Parar» da resposta), erro 'parado'.
+ */
+export function pedirAoSite(site, tipo, dados, janela = globalThis, { prazoMs, erroDoPrazo = 'sem_resposta',
+  sinal = null } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!site) {
+      reject(erro('sem_site'));
+      return;
+    }
+    if (sinal?.aborted) {
+      reject(erro('parado'));
+      return;
+    }
+    const numero = b64(aleatorio(12));
+    let relogio = null;
+    const acabar = () => {
+      janela.removeEventListener('message', aoChegar);
+      janela.clearTimeout(relogio);
+      sinal?.removeEventListener('abort', aoParar);
+    };
+    function aoChegar(evento) {
+      const resposta = evento.data;
+      if (evento.source !== janela.parent || evento.origin !== site || resposta?.tipo !== tipo
+        || resposta.numero !== numero) return;
+      acabar();
+      resolve(resposta);
+    }
+    function aoParar() {
+      acabar();
+      reject(erro('parado'));
+    }
+    janela.addEventListener('message', aoChegar);
+    if (prazoMs !== undefined) {
+      relogio = janela.setTimeout(() => {
+        acabar();
+        reject(erro(erroDoPrazo));
+      }, prazoMs);
+    }
+    sinal?.addEventListener('abort', aoParar, { once: true });
+    janela.parent.postMessage({ ...dados, tipo, numero }, site);
+  });
+}
+
+/** Um passe novo, pedido ao *site* onde a janela está: {sessao, carteiro, prazo}, como sessaoDaLigacao, e fica neste
+ *  separador. */
+export async function passeDoSite(site, janela = globalThis, { prazoMs = PRAZO_DO_PASSE_DO_SITE_MS } = {}) {
+  const dados = await pedirAoSite(site, MENSAGENS_DA_JANELA.passe, {}, janela, { prazoMs, erroDoPrazo: 'sem_passe' });
+  const guardado = { sessao: dados.sessao, carteiro: dados.carteiro,
+    expira: Date.now() / 1000 + (Number(dados.prazo) || 0) };
+  const sessao = aSessao(guardado);
+  janela.sessionStorage.setItem(SESSAO_DO_SEPARADOR, JSON.stringify(guardado));
+  return sessao;
+}
+
+// ── as ações da app (acoes.js, 30/11/2026) ──
+// A janela pede ao carregador a lista das ações que a app oferece e, quando o modelo pede uma (e a pessoa diz que sim,
+// se ela muda dados), pede-lhe que a faça na página da app.
+
+/** Quanto se espera pela lista das ações (ms). Um carregador de antes das ações não responde: a janela fica sem elas. */
+export const PRAZO_DA_LISTA_DAS_ACOES_MS = 3_000;
+
+/** As ações que a app onde a janela está oferece (acoesValidas); null se o carregador não respondeu. */
+export async function acoesDoSite(site, janela = globalThis, { prazoMs = PRAZO_DA_LISTA_DAS_ACOES_MS } = {}) {
+  try {
+    const resposta = await pedirAoSite(site, MENSAGENS_DAS_ACOES.lista, {}, janela, { prazoMs });
+    return acoesValidas(resposta.acoes);
+  } catch {
+    return null;
+  }
+}
+
+/** Pede ao carregador que faça a ação *nome* com os *argumentos* (*confirmada*: a pessoa disse que sim): a resposta
+ *  dele ({ok, resultado, tamanho} ou {ok: false, erro}, fazerAcao em acoes.js), ou {ok: false, erro: 'sem_resposta'}
+ *  se não houver a quem pedir. Espera o tempo que a app levar, sem prazo (30/11/2026: há ações que levam mais de um
+ *  minuto); com o *sinal* parado (o «Parar»), erro 'parado'. */
+export async function fazerNoSite(site, nome, argumentos, { confirmada = false, sinal = null } = {}, janela = globalThis) {
+  try {
+    return await pedirAoSite(site, MENSAGENS_DAS_ACOES.acao, { nome, argumentos, confirmada: confirmada === true },
+      janela, { sinal });
+  } catch (e) {
+    if (e?.codigo === 'parado') throw e;
+    return { ok: false, erro: 'sem_resposta' };
+  }
+}
+
+/** Diz ao *site* onde a janela está que aconteceu *tipo*: 'fechar' (o «×» do topo fecha o painel). */
+export function avisarOSite(site, tipo, janela = globalThis) {
+  if (site && MENSAGENS_DA_JANELA[tipo] && janela.parent !== janela) {
+    janela.parent.postMessage({ tipo: MENSAGENS_DA_JANELA[tipo] }, site);
   }
 }
 

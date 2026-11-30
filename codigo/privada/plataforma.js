@@ -3,13 +3,24 @@
 // é o mesmo nos três; só muda de onde vem a sessão, quem fecha a chave das
 // respostas à espera e se há prova de que o código é o publicado — na app e
 // na extensão há (vem instalado com elas); na página web, só com a extensão.
+//
+// Desde 29/11/2026 há um quarto sítio, a janela do Recato dentro do site de um
+// programador (janela.recato.ai: os mesmos ficheiros da página, com outro
+// endereço). A sessão é o passe que o site lhe dá, e é ao site que pede outro.
 import * as nativo from './nativo.js';
-import { criarChaveDoNavegador, sessaoDaExtensao, sessaoDaLigacao } from './navegador.js';
+import {
+  acoesDoSite, avisarOSite, criarChaveDoNavegador, fazerNoSite, passeDoSite, sessaoDaExtensao, sessaoDaLigacao,
+  siteDaJanela,
+} from './navegador.js';
 
-/** 'app', 'extensao' ou 'web'. */
+/** Quanto tempo antes de o passe de uma janela acabar se pede outro ao site (s): o passe vale uma hora. */
+export const RENOVAR_O_PASSE_ANTES_S = 600;
+
+/** 'app', 'extensao', 'janela' ou 'web'. */
 export function ondeCorre(janela = globalThis) {
   if (janela.RecatoNativo) return 'app';
   if (/^(chrome|moz)-extension:$/.test(janela.location?.protocol || '')) return 'extensao';
+  if (/^janela\./.test(janela.location?.hostname || '')) return 'janela';
   return 'web';
 }
 
@@ -44,6 +55,27 @@ export function criarPlataforma(janela = globalThis) {
     };
   }
   const chave = criarChaveDoNavegador();
+  if (onde === 'janela') {
+    const site = siteDaJanela(janela);
+    return {
+      onde,
+      // O site onde a janela está: tem de ser um dos que a chave autoriza (aspeto.js, siteAutorizado).
+      site,
+      pedirSessao: async () => sessaoDaLigacao(janela),
+      // O passe novo vem do site (o carteiro não renova passes de janelas).
+      renovarSessao: () => passeDoSite(site, janela),
+      renovarAntesS: RENOVAR_O_PASSE_ANTES_S,
+      avisarOSite: (tipo) => avisarOSite(site, tipo, janela),
+      // As ações da app (acoes.js, 30/11/2026): a lista e cada uma, pelo carregador, na página da app.
+      acoesDaApp: () => acoesDoSite(site, janela),
+      fazerNaApp: (nome, argumentos, opcoes) => fazerNoSite(site, nome, argumentos, opcoes, janela),
+      fechar: chave.fechar,
+      abrir: chave.abrir,
+      guardarFicheiro: (nome, mime, dados) => descarregarNoBrowser(nome, mime, dados, janela),
+      avisarTrabalho: null,
+      avisarEspera: null,
+    };
+  }
   return {
     onde,
     pedirSessao: onde === 'extensao'

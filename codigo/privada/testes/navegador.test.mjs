@@ -6,9 +6,10 @@ import { test } from 'node:test';
 
 import { aleatorio } from '../bytes.js';
 import {
-  carteiroValido, criarChaveDoNavegador, enderecoDoRecato, linguaDaLigacao, sessaoDaExtensao, sessaoDaLigacao,
+  avisarOSite, carteiroValido, criarChaveDoNavegador, enderecoDoRecato, linguaDaLigacao, MENSAGENS_DA_JANELA,
+  sessaoDaExtensao, sessaoDaLigacao, siteDaJanela,
 } from '../navegador.js';
-import { criarPlataforma, ondeCorre } from '../plataforma.js';
+import { criarPlataforma, ondeCorre, RENOVAR_O_PASSE_ANTES_S } from '../plataforma.js';
 
 /** Uma janela de browser a fingir, com a ligação e o armazenamento do separador. */
 function janela(ligacao) {
@@ -159,9 +160,64 @@ test('na app, o ecrã avisa a parte nativa do trabalho e da pesquisa à espera d
   assert.deepEqual(app.aEscuta, []);
 });
 
-test('onde corre o ecrã: app, extensão ou página web', () => {
+test('onde corre o ecrã: app, extensão, página web ou janela num site', () => {
   assert.equal(ondeCorre({ RecatoNativo: {}, location: { protocol: 'https:' } }), 'app');
   assert.equal(ondeCorre({ location: { protocol: 'chrome-extension:' } }), 'extensao');
   assert.equal(ondeCorre({ location: { protocol: 'moz-extension:' } }), 'extensao');
   assert.equal(ondeCorre({ location: { protocol: 'https:' } }), 'web');
+  assert.equal(ondeCorre({ location: { protocol: 'https:', hostname: 'privada.recato.ai' } }), 'web');
+  // 29/11/2026: os mesmos ficheiros, servidos em janela.recato.ai, são a janela do Recato dentro de um site.
+  assert.equal(ondeCorre({ location: { protocol: 'https:', hostname: 'janela.recato.ai' } }), 'janela');
+  assert.equal(ondeCorre({ location: { protocol: 'https:', hostname: 'minha-janela.recato.ai' } }), 'web');
+});
+
+test('a janela num site: o site é a origem da página que a tem dentro, como o browser a diz', () => {
+  const dentro = (extra) => ({ top: {}, self: {}, location: {}, document: { referrer: '' }, ...extra });
+  // Chrome e Safari: o próprio browser diz a origem de quem a tem dentro.
+  assert.equal(siteDaJanela(dentro({ location: { ancestorOrigins: ['https://acme.pt', 'https://outro.pt'] } })),
+    'https://acme.pt');
+  // Firefox: pela página que a abriu (o carregador pede o iframe com referrerpolicy="origin").
+  assert.equal(siteDaJanela(dentro({ document: { referrer: 'https://acme.pt/' } })), 'https://acme.pt');
+  assert.equal(siteDaJanela(dentro({ document: { referrer: 'https://acme.pt:8443/loja?x' } })), 'https://acme.pt:8443');
+  for (const sem of ['', 'nada', 'data:text/html,x']) {
+    assert.equal(siteDaJanela(dentro({ document: { referrer: sem } })), null, sem);
+  }
+  // Aberta sozinha, fora de um site: nenhum.
+  const sozinha = { location: { ancestorOrigins: [] }, document: { referrer: 'https://acme.pt/' } };
+  sozinha.top = sozinha;
+  sozinha.self = sozinha;
+  assert.equal(siteDaJanela(sozinha), null);
+});
+
+test('a janela avisa o site de que fechou, e só o site onde está', () => {
+  const enviadas = [];
+  const pai = { postMessage: (dados, origem) => enviadas.push({ dados, origem }) };
+  const janela = { parent: pai };
+  avisarOSite('https://acme.pt', 'fechar', janela);
+  assert.deepEqual(enviadas, [{ dados: { tipo: MENSAGENS_DA_JANELA.fechar }, origem: 'https://acme.pt' }]);
+  avisarOSite(null, 'fechar', janela);
+  avisarOSite('https://acme.pt', 'outra', janela);
+  const sozinha = {};
+  sozinha.parent = sozinha;
+  sozinha.postMessage = () => enviadas.push('sozinha');
+  avisarOSite('https://acme.pt', 'fechar', sozinha);
+  assert.equal(enviadas.length, 1);
+});
+
+test('a plataforma da janela: a sessão é o passe da ligação, e o passe novo pede-se ao site', () => {
+  const j = janela('https://janela.recato.ai/#sessao=p-1&carteiro=https%3A%2F%2Fana.recato.ai&prazo=3600');
+  j.location.hostname = 'janela.recato.ai';
+  j.location.ancestorOrigins = ['https://acme.pt'];
+  j.top = {};
+  j.self = j;
+  const plataforma = criarPlataforma(j);
+  assert.equal(plataforma.onde, 'janela');
+  assert.equal(plataforma.site, 'https://acme.pt');
+  assert.equal(plataforma.renovarAntesS, RENOVAR_O_PASSE_ANTES_S);
+  assert.equal(typeof plataforma.renovarSessao, 'function');
+  assert.equal(typeof plataforma.avisarOSite, 'function');
+  return plataforma.pedirSessao().then((sessao) => {
+    assert.equal(sessao.sessao, 'p-1');
+    assert.equal(sessao.carteiro, 'https://ana.recato.ai');
+  });
 });

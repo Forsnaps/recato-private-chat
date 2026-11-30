@@ -69,6 +69,23 @@ test('a página, a web e as duas extensões trazem o MESMO ecrã, preso pelas im
   }
 });
 
+test('o carregador da janela do Recato num site vai só na página web, compilado e preso pelo manifesto', async () => {
+  const dist = temporaria();
+  try {
+    const manifesto = await construir({ dist, app: false });
+    const carregador = fs.readFileSync(path.join(dist, 'web', 'janela.js'));
+    assert.equal(manifesto.web['janela.js'], sha256(carregador));
+    const codigo = carregador.toString();
+    assert.ok(!/^\s*(import|export)\b/m.test(codigo), 'Um <script> clássico: sem módulos.');
+    assert.ok(codigo.includes('recato-janela:passe') && codigo.includes('attachShadow'));
+    assert.ok(codigo.length < 20_000, `Pequeno, para os sites dos clientes (${codigo.length} bytes).`);
+    assert.equal(manifesto.app['assets/privada/janela.js'], undefined, 'Não vai na app.');
+    assert.equal(manifesto.extensao.chrome['privada/janela.js'], undefined, 'Nem na extensão.');
+  } finally {
+    fs.rmSync(dist, { recursive: true, force: true });
+  }
+});
+
 test('a extensão: Chrome com service worker, Firefox a ler os bytes ao passarem', async () => {
   const dist = temporaria();
   try {

@@ -277,7 +277,10 @@ export async function construir({ publicacao = 'local', dist = DIST, app = true,
   const web = { ...ficheirosDoEcra,
     'confirmar.html': paginaComoConfirmar('confirmar.html', ecra, versao, publicos),
     'confirm.html': paginaComoConfirmar('confirm.html', ecra, versao, publicos),
-    'confirmar.css': fs.readFileSync(path.join(ECRA, 'confirmar.css')) };
+    'confirmar.css': fs.readFileSync(path.join(ECRA, 'confirmar.css')),
+    // O carregador da janela do Recato num site (29/11/2026, privada/carregador.js): a linha que o programador cola
+    // no site dele. Só na web: a mesma página, servida também em janela.recato.ai, é a janela.
+    'janela.js': await compilar(path.join(ECRA, 'janela.js'), { format: 'iife', minify: true }) };
   const chrome = await compilarExtensao('chrome', ecra, versao, publicos);
   const firefox = await compilarExtensao('firefox', ecra, versao, publicos);
 

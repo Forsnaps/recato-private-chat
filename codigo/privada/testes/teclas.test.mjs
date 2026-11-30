@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { teclaDaCaixa } from '../teclas.js';
+import { escFechaAJanela, teclaDaCaixa } from '../teclas.js';
 
 const enter = (teclas = {}) => ({ key: 'Enter', ...teclas });
 const comTeclado = { comTeclado: true };
@@ -35,4 +35,16 @@ test('no telemóvel o Enter do teclado do ecrã muda de linha; envia o botão', 
 test('as outras teclas ficam para o browser', () => {
   assert.equal(teclaDaCaixa({ key: 'a' }, comTeclado), null);
   assert.equal(teclaDaCaixa({ key: 'Tab', ctrlKey: true }, comTeclado), null);
+});
+
+test('na janela dentro de uma app, o Esc fecha o painel, mas só quando nada cá dentro o usa', () => {
+  // 30/11/2026: com o foco dentro da janela, o Esc não chega à app (carregador.js); a janela avisa-a.
+  const esc = (teclas = {}) => ({ key: 'Escape', ...teclas });
+  const semMenu = { menuAberto: false };
+  assert.equal(escFechaAJanela(esc(), semMenu), true);
+  assert.equal(escFechaAJanela(esc(), { menuAberto: true }), false, 'o menu do nível aberto fecha primeiro');
+  assert.equal(escFechaAJanela(esc({ isComposing: true }), semMenu), false, 'a meio de um acento');
+  assert.equal(escFechaAJanela(esc({ keyCode: 229 }), semMenu), false, 'a composição, no Safari');
+  assert.equal(escFechaAJanela(esc({ defaultPrevented: true }), semMenu), false, 'já usado por outra coisa');
+  assert.equal(escFechaAJanela({ key: 'Enter' }, semMenu), false, 'as outras teclas não');
 });

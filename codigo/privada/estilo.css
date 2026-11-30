@@ -150,3 +150,389 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
             border: 1px solid var(--linha-forte); border-radius: 10px; background: var(--superficie); color: var(--texto); font: inherit;
             font-size: 13px; cursor: pointer; }
 .ficheiro:disabled { opacity: 0.6; }
+
+/* ── A janela do Recato dentro do site de um programador (29/11/2026; desenho «Discreta»).
+   Tudo debaixo de .na-janela (privada.js): a conversa privada da app, da extensão e da página não muda. A cor da
+   empresa (--cor-da-janela) e a do que fica por cima dela (--sobre-cor-da-janela) vêm do aspeto da chave. */
+/* Só a janela: a conversa privada da app, da extensão e da página não muda. */
+.na-janela #voltar-ao-recato,
+.na-janela #faixa {
+  display: none !important;
+}
+
+.na-janela .topo {
+  flex: none;
+  padding: 12px 14px 10px;
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+.na-janela .linha-topo {
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.na-janela #logotipo:not([hidden]) {
+  display: block;
+  flex: 0 0 32px;
+  width: 32px;
+  height: auto;
+  max-height: 32px;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--por-cima);
+}
+
+.na-janela .titulo {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.na-janela #fechar-janela {
+  display: inline-flex !important;
+  flex: 0 0 40px;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 1px solid var(--linha-forte);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--apoio);
+  font: inherit;
+  cursor: pointer;
+}
+
+.na-janela #fechar-janela:hover {
+  background: var(--por-cima);
+  color: var(--titulo);
+}
+
+.na-janela #estado {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* A marca aparece no Enviar e na bolha de quem escreve. */
+.na-janela .caixa #enviar {
+  background: var(--cor-da-janela, var(--destaque));
+  color: var(--sobre-cor-da-janela, var(--sobre-destaque));
+}
+
+.na-janela .msg.eu {
+  background: var(--cor-da-janela, var(--destaque));
+  color: var(--sobre-cor-da-janela, var(--sobre-destaque));
+}
+
+.na-janela .msg.eu a {
+  color: var(--sobre-cor-da-janela, var(--sobre-destaque));
+  text-decoration: underline;
+}
+
+/* O anel claro garante foco também com azul-marinho; o exterior leva a marca. */
+.na-janela .caixa #enviar:focus-visible,
+.na-janela .caixa #texto:focus-visible {
+  outline: 2px solid var(--titulo);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--cor-da-janela, var(--destaque));
+}
+
+/* Nos bloqueios (privada.js, pararAJanela: a classe janela-parada), o aviso de privacidade dá lugar à frase do
+   bloqueio, a mesma do #estado.erro: «Este assistente não está autorizado neste site.» ou «O assistente não está
+   disponível de momento.». A caixa de escrita fica desligada. */
+.na-janela.janela-parada .mensagens > .aviso {
+  box-sizing: border-box;
+  flex: none;
+  align-self: center;
+  width: min(100%, 320px);
+  margin: auto;
+  padding: 20px 18px;
+  border: 1px solid var(--linha-forte);
+  border-radius: 14px;
+  background: var(--superficie);
+  color: var(--texto);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.na-janela.janela-parada .mensagens > .aviso::before {
+  content: "!";
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0 auto 12px;
+  border: 1px solid var(--erro);
+  border-radius: 50%;
+  color: var(--erro);
+  font-weight: 600;
+}
+
+.na-janela #funciona-com {
+  display: block !important;
+  flex: none;
+  margin: 0;
+  padding: 4px 12px calc(6px + env(safe-area-inset-bottom));
+  border-top: 0;
+  background: var(--superficie);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.na-janela #funciona-com a {
+  color: var(--menor);
+  text-decoration: none;
+}
+
+.na-janela #funciona-com a:hover,
+.na-janela #funciona-com a:focus-visible {
+  color: var(--titulo);
+  text-decoration: underline;
+}
+
+@media (max-width: 560px) {
+  .na-janela #fechar-janela {
+    flex-basis: 44px;
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* As ações da app na janela (30/11/2026, acoes.js): o cartão do «sim» e as linhas do que se fez. Desenho do
+   K3.1, opção 2 «Pré-visualização da ação» (recomendada; as 3 opções no artefacto da conversa). */
+/* Ações da app: o cartão antecipa a alteração; a pesquisa na web não muda. */
+.pedido-app {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--linha-forte);
+  border-radius: 14px;
+  background: var(--superficie);
+  color: var(--texto);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+  overflow-wrap: anywhere;
+}
+
+.pedido-app .pedido-titulo {
+  margin: 0 0 10px;
+  color: var(--ambar);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.pedido-app .pedido-acao {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0 0 12px;
+  color: var(--titulo);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.pedido-app .pedido-acao::before {
+  content: "";
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background-color: var(--ambar-fundo);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0cf8c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='3'/%3E%3Cpath d='M8 12h8'/%3E%3Cpath d='m13 9 3 3-3 3'/%3E%3C/svg%3E");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 20px 20px;
+}
+
+/* Os dados formam um recibo escuro; as duas colunas podem sempre encolher. */
+.pedido-app .pedido-dados {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 2px 12px;
+  border: 1px solid var(--linha);
+  border-radius: 10px;
+  background: var(--fundo);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.pedido-app .pedido-dados dt,
+.pedido-app .pedido-dados dd {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--linha);
+  overflow-wrap: anywhere;
+}
+
+.pedido-app .pedido-dados dt {
+  padding-right: 12px;
+  color: var(--apoio);
+}
+
+.pedido-app .pedido-dados dd {
+  color: var(--titulo);
+  font-weight: 500;
+}
+
+.pedido-app .pedido-dados dt:last-of-type,
+.pedido-app .pedido-dados dd:last-child {
+  border-bottom: 0;
+}
+
+.pedido-app .pedido-pergunta {
+  margin: 0;
+  color: var(--titulo);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.pedido-app .botoes {
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.pedido-app .botoes .botao.pequeno {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.pedido-app .botoes .botao.pequeno:not(.secundario) {
+  border: 1px solid transparent;
+  background: var(--cor-da-janela, var(--destaque));
+  color: var(--sobre-cor-da-janela, var(--sobre-destaque));
+}
+
+.pedido-app .botoes .botao.pequeno.secundario {
+  border: 1px solid var(--menor);
+  background: transparent;
+  color: var(--texto);
+}
+
+.pedido-app .botoes .botao.secundario:hover {
+  background: var(--por-cima);
+}
+
+.pedido-app .botao:focus-visible {
+  outline: 2px solid var(--titulo);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--cor-da-janela, var(--destaque));
+}
+
+/* A linha final conserva a frase integral, mas ganha estado e hierarquia. */
+.pedido-app.feito {
+  --pedido-estado-cor: var(--apoio);
+  display: flex;
+  align-items: flex-start;
+  align-self: flex-start;
+  gap: 8px;
+  box-sizing: border-box;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--apoio);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pedido-app.feito.recusado {
+  color: var(--apoio);
+}
+
+.pedido-app.feito::before {
+  content: "";
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  margin-top: 0.46em;
+  border-radius: 50%;
+  background: var(--pedido-estado-cor);
+}
+
+.pedido-app.feito[data-estado="consultado"] {
+  --pedido-estado-cor: #a9c7e8;
+}
+
+.pedido-app.feito[data-estado="a_fazer"] {
+  --pedido-estado-cor: var(--ambar);
+}
+
+.pedido-app.feito[data-estado="feito"] {
+  --pedido-estado-cor: #91d9ad;
+}
+
+.pedido-app.feito[data-estado="nao_feito"] {
+  --pedido-estado-cor: #b5b5b0;
+}
+
+.pedido-app.feito[data-estado="falhou"] {
+  --pedido-estado-cor: var(--erro);
+}
+
+.pedido-app.feito[data-estado="a_fazer"]::before {
+  animation: pedido-app-pulso 1.4s ease-in-out infinite;
+}
+
+.pedido-app .pedido-linha-texto {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.pedido-app .pedido-linha-acao {
+  color: var(--texto);
+  font-weight: 600;
+}
+
+@keyframes pedido-app-pulso {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pedido-app.feito[data-estado="a_fazer"]::before {
+    animation: none;
+  }
+}

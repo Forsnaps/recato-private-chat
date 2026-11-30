@@ -12,3 +12,11 @@ export function teclaDaCaixa(evento, { comTeclado }) {
   if (evento.shiftKey || evento.altKey || !comTeclado) return null;
   return 'enviar';
 }
+
+/** O Esc dentro da janela do Recato numa app (30/11/2026): fecha o painel, como o Esc lá fora (carregador.js), que não
+ *  chega cá dentro quando o foco está na janela. Só quando nada dentro dela o usa: o menu do nível aberto
+ *  (*menuAberto*) fecha primeiro, e a meio de uma composição (acentos, teclados asiáticos) o Esc é dela. */
+export function escFechaAJanela(evento, { menuAberto }) {
+  return evento.key === 'Escape' && !evento.isComposing && evento.keyCode !== 229 && !evento.defaultPrevented
+    && !menuAberto;
+}

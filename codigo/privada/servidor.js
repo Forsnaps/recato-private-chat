@@ -75,5 +75,8 @@ export function criarServidor(carteiro, sessaoAtual, { esperar = (ms) => new Pro
     /** Uma falha do código do ecrã (04/11/2026, falhas.js): onde, o motivo, a versão e, se houver, o tipo e o sítio
      *  do erro no código. */
     avisarFalha: (campos) => pedir('/fs_chat/privada/falha', { metodo: 'POST', corpo: campos }),
+    /** O aspeto da janela do Recato num site (29/11/2026, só com o passe de uma janela): {titulo, cor, logotipo,
+     *  sites, disponivel} (fs_chat_autonomo, controllers/janela.py). */
+    aspeto: () => pedir('/fs_chat/janela/aspeto'),
   };
 }

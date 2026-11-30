@@ -105,3 +105,16 @@ test('a conversa privada nunca se grava (19/11/2026): o ecrã já não tem as ro
   const codigo = readFileSync(new URL('../servidor.js', import.meta.url), 'utf8');
   assert.doesNotMatch(codigo, /\/fs_chat\/privada\/(cofre|conversas?)\b/);
 });
+
+test('o aspeto da janela num site (29/11/2026): pede-se ao carteiro com o passe', async () => {
+  const pedidos = [];
+  globalThis.fetch = async (endereco, opcoes) => {
+    pedidos.push({ endereco, metodo: opcoes.method, autorizacao: opcoes.headers.Authorization, corpo: opcoes.body });
+    return { ok: true, status: 200, json: async () => ({ titulo: 'Acme', cor: '#0A7E5C', sites: ['https://acme.pt'],
+      logotipo: null, disponivel: true }) };
+  };
+  const aspeto = await criarServidor('https://acme.recato.ai', () => 'passe-1').aspeto();
+  assert.equal(aspeto.titulo, 'Acme');
+  assert.deepEqual(pedidos, [{ endereco: 'https://acme.recato.ai/fs_chat/janela/aspeto', metodo: 'GET',
+    autorizacao: 'Bearer passe-1', corpo: undefined }]);
+});

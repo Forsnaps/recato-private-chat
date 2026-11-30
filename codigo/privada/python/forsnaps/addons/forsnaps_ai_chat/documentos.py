@@ -27,6 +27,8 @@ from docx.text.run import Run
 from lxml import etree
 from lxml import html as _lxml_html
 from openpyxl import Workbook, load_workbook
+from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.chart.data_source import AxDataSource, StrRef
 from openpyxl.styles import Alignment
 from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
 from openpyxl.utils import get_column_letter
@@ -2274,6 +2276,13 @@ def _chave_coluna(texto):
 def _lista_de_colunas(colunas):
     return ', '.join((f'«{c}»' for c in colunas if c))
 
+def _coluna_por_nome(colunas, nome):
+    chave = _chave_coluna(nome)
+    for i, coluna in enumerate(colunas):
+        if _chave_coluna(coluna) == chave:
+            return i
+    raise ValueError(f'a coluna «{nome}» não existe na tabela ({_lista_de_colunas(colunas)})')
+
 def _isolado(texto, inicio, fim):
     antes = inicio == 0 or not (texto[inicio - 1].isalnum() and texto[inicio].isalnum())
     depois = fim >= len(texto) or not (texto[fim - 1].isalnum() and texto[fim].isalnum())
@@ -2691,7 +2700,7 @@ class _Folha:
         casas = _casas_do_formato(self.formato(i))
         return f'{valor:,.{casas}f}'
 
-    def xlsx(self, titulo):
+    def xlsx(self, titulo, grafico=None):
         c = self.calculo
         letras = [get_column_letter(i + 1) for i in range(self.largura)]
         guardados = {}
@@ -2769,7 +2778,37 @@ class _Folha:
         ws.page_setup.fitToWidth = 1
         ws.page_setup.fitToHeight = 0
         ws.print_title_rows = '1:1'
+        if grafico:
+            self._por_grafico(ws, grafico)
         return _com_valores_guardados(_bytes(wb), guardados)
+
+    def _por_grafico(self, ws, grafico):
+        c = self.calculo
+        if self.com_capitulos:
+            raise ValueError('o gráfico não se desenha numa folha com capítulos (as linhas de dados ficam separadas pelos subtotais)')
+        inicio, fim, _titulo_bloco = self.zonas[0]
+        if fim - inicio < 1:
+            raise ValueError('o gráfico precisa de pelo menos uma linha de dados')
+        nomes = [str(nome) for nome in c.colunas]
+        coluna_categorias = _coluna_por_nome(nomes, grafico['categorias'])
+        colunas_series = [_coluna_por_nome(nomes, nome) for nome in grafico['series']]
+        if colunas_series != list(range(min(colunas_series), min(colunas_series) + len(colunas_series))):
+            raise ValueError('as séries do gráfico têm de ser colunas seguidas: %s' % ', '.join((str(n) for n in grafico['series'])))
+        if coluna_categorias in colunas_series:
+            raise ValueError('a coluna das categorias também não pode ser uma das séries')
+        desenho = LineChart() if grafico['tipo'] == 'linhas' else BarChart()
+        if grafico['tipo'] == 'barras':
+            desenho.type = 'bar'
+        if grafico.get('titulo'):
+            desenho.title = grafico['titulo']
+        desenho.height = 9
+        desenho.width = 18
+        desenho.add_data(Reference(ws, min_col=colunas_series[0] + 1, max_col=colunas_series[-1] + 1, min_row=1, max_row=fim + 1), titles_from_data=True)
+        letra = get_column_letter(coluna_categorias + 1)
+        categorias = "'%s'!$%s$%d:$%s$%d" % (ws.title, letra, inicio + 1, letra, fim + 1)
+        for serie in desenho.series:
+            serie.cat = AxDataSource(strRef=StrRef(categorias))
+        ws.add_chart(desenho, f'{get_column_letter(self.largura + 2)}2')
 
     def csv(self):
         c = self.calculo
@@ -2829,14 +2868,16 @@ class _Folha:
             return [{'coluna': c.colunas[i], 'valor': str(valores[i]), 'euros': i in self.euros} for i in c.totais]
         return {'colunas': list(c.colunas), 'linhas': self.n_dados, 'calculadas': [c.colunas[i] for i in c.ordem], 'totais': somas(self.total) if c.totais else [], 'subtotais': [somas(s) for s in self.subtotais] if self.com_capitulos and c.totais else [], 'sem_valor': self.sem_valor[:20], 'sem_valor_total': len(self.sem_valor)}
 
-def gerar_folha(formato, cabecalho, blocos, calculadas=None, totais=None, rotulo_total=None, rotulo_subtotal=None, titulo=None):
+def gerar_folha(formato, cabecalho, blocos, calculadas=None, totais=None, rotulo_total=None, rotulo_subtotal=None, titulo=None, grafico=None):
     if formato not in ('xlsx', 'csv'):
         raise ValueError('as colunas calculadas e os totais só existem em xlsx e csv')
+    if grafico and formato != 'xlsx':
+        raise ValueError('o gráfico só existe em xlsx')
     folha = _Folha(preparar_calculo(cabecalho, calculadas, totais, rotulo_total, rotulo_subtotal), blocos)
-    dados = folha.xlsx(_titulo_limpo(titulo)) if formato == 'xlsx' else folha.csv()
+    dados = folha.xlsx(_titulo_limpo(titulo), grafico=grafico) if formato == 'xlsx' else folha.csv()
     return (dados, folha.resumo())
 
-def gerar_tabela(formato, conteudo=None, linhas=None, titulo=None, calculadas=None, totais=None, rotulo_total=None, maximo=MAX_CONTEUDO_CHARS):
+def gerar_tabela(formato, conteudo=None, linhas=None, titulo=None, calculadas=None, totais=None, rotulo_total=None, maximo=MAX_CONTEUDO_CHARS, grafico=None):
     if formato not in ('xlsx', 'csv'):
         raise ValueError('as colunas calculadas e os totais só existem em xlsx e csv')
     conteudo = conteudo or ''
@@ -2845,7 +2886,35 @@ def gerar_tabela(formato, conteudo=None, linhas=None, titulo=None, calculadas=No
     linhas = _linhas_limpas(_linhas_validas(linhas)) or _tabela_do_markdown(conteudo)
     if not linhas:
         raise ValueError('csv/xlsx precisam de `rows` (lista de linhas) ou de uma tabela em Markdown')
-    return gerar_folha(formato, linhas[0], [(None, linhas[1:])], calculadas, totais, rotulo_total, titulo=titulo)
+    return gerar_folha(formato, linhas[0], [(None, linhas[1:])], calculadas, totais, rotulo_total, titulo=titulo, grafico=grafico)
+PARTES_PRINCIPAIS = {'docx': 'word/document.xml', 'xlsx': 'xl/workbook.xml', 'pptx': 'ppt/presentation.xml'}
+
+def validar_ficheiro(formato, dados):
+    if not dados:
+        raise ValueError('o ficheiro ficou vazio')
+    parte = PARTES_PRINCIPAIS.get(formato)
+    if parte:
+        try:
+            with zipfile.ZipFile(io.BytesIO(dados)) as pacote:
+                nomes = set(pacote.namelist())
+                if '[Content_Types].xml' not in nomes:
+                    raise ValueError('o pacote não é um documento do Office')
+                if parte not in nomes:
+                    raise ValueError(f'o pacote não tem {parte}')
+                if not pacote.read(parte).strip():
+                    raise ValueError(f'{parte} está vazio')
+        except zipfile.BadZipFile:
+            raise ValueError('o pacote não é um documento do Office') from None
+        return None
+    if formato in ('csv', 'txt', 'md'):
+        try:
+            texto = dados.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            raise ValueError('o texto não está em UTF-8') from None
+        if not texto.strip():
+            raise ValueError('o ficheiro ficou vazio')
+        return None
+    return None
 _TITULO_RE = re.compile('^(#{1,6})\\s+(.*?)\\s*#*\\s*$')
 _MARCA_RE = re.compile('^\\s*[-*+]\\s+(.*)$')
 _NUMERO_RE = re.compile('^\\s*\\d+[.)]\\s+(.*)$')
