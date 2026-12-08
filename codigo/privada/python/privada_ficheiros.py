@@ -22,8 +22,6 @@ import re
 
 from forsnaps.addons.forsnaps_ai_chat import documentos, entrega_ficheiros
 
-#: O tamanho máximo de um ficheiro feito pelo modelo, como no chat (_MAX_FICHEIRO_GERADO_BYTES).
-MAX_FICHEIRO_BYTES = 10 * 1024 * 1024
 #: As letras do PDF (DejaVu, com o «€» e as letras portuguesas): no
 #: Pyodide, na pasta que o trabalhador monta.
 PASTA_DAS_LETRAS = pathlib.Path('/privada/letras')
@@ -80,19 +78,22 @@ def pdf_do_html(html):
     return bytes(pdf.output())
 
 
-def _gerar(fonte, maximo=documentos.MAX_CONTEUDO_CHARS):
+def _gerar(fonte):
     """``(bytes, resumo das contas ou None)`` do ficheiro descrito em *fonte*
-    (os argumentos do create_file), como _gerar_ficheiro no servidor."""
+    (os argumentos do create_file), como _gerar_ficheiro no servidor: com o
+    texto e as linhas inteiros (05/12/2026, decisão do Pedro na página «Sem
+    limites», D4: o Markdown de um só argumento era cortado aos 200 000
+    carateres)."""
     formato = fonte['format']
     resumo = None
     if fonte.get('computed') or fonte.get('totals'):
         dados, resumo = documentos.gerar_tabela(
             formato, conteudo=fonte.get('content'), linhas=fonte.get('rows'), titulo=fonte.get('title'),
             calculadas=fonte.get('computed'), totais=fonte.get('totals'),
-            rotulo_total=fonte.get('total_label'), maximo=maximo)
+            rotulo_total=fonte.get('total_label'))
     else:
         dados = documentos.gerar(formato, conteudo=fonte.get('content'),
-                                 linhas=fonte.get('rows'), titulo=fonte.get('title'), maximo=maximo)
+                                 linhas=fonte.get('rows'), titulo=fonte.get('title'))
     if formato == 'pdf':
         dados = pdf_do_html(dados.decode('utf-8'))
     return dados, resumo
@@ -140,8 +141,6 @@ def criar(args, attachment_id):
         for chave in ('content', 'rows', 'title', 'computed', 'totals', 'total_label'):
             if args.get(chave):
                 fonte[chave] = args[chave]
-        if isinstance(fonte.get('content'), str):
-            fonte['content'] = fonte['content'][:documentos.MAX_CONTEUDO_CHARS]
         dados, resumo = _gerar(fonte)
         return {'fonte': fonte, 'nome': nome, 'formato': formato, 'mime': documentos.MIMES[formato],
                 'dados': dados, 'saida': _saida(attachment_id, nome, formato, dados, resumo, NOTA_DO_CREATE)}
@@ -180,15 +179,14 @@ def acrescentar(fonte, args, attachment_id):
         if not tem_texto and not linhas:
             raise ValueError('nada para acrescentar: dá o Markdown em content ou as linhas em rows')
         nova = dict(fonte)
+        # Cada parte entra inteira e a folha cresce sem máximo de linhas, como no servidor (05/12/2026, decisão do
+        # Pedro na página «Sem limites», D4: eram 200 000 carateres por parte e 5 000 linhas por folha).
         if tem_texto:
-            nova['content'] = _juntar_markdown(fonte.get('content') or '',
-                                               conteudo[:documentos.MAX_CONTEUDO_CHARS])
+            nova['content'] = _juntar_markdown(fonte.get('content') or '', conteudo)
         if linhas:
             if fonte.get('rows'):
                 if linhas[0] == fonte['rows'][0]:
                     linhas = linhas[1:]
-                if len(fonte['rows']) + len(linhas) > documentos.MAX_LINHAS:
-                    raise ValueError(f'a folha passaria o máximo de {documentos.MAX_LINHAS} linhas')
                 nova['rows'] = list(fonte['rows']) + list(linhas)
             else:
                 nova['content'] = _juntar_markdown(
@@ -196,9 +194,9 @@ def acrescentar(fonte, args, attachment_id):
                     '\n'.join('| ' + ' | '.join(str(v) for v in fila) + ' |'
                               for fila in linhas if isinstance(fila, list)))
         nome, formato = fonte['name'], fonte['format']
-        dados, resumo = _gerar(nova, maximo=None)
-        if len(dados) > MAX_FICHEIRO_BYTES:
-            raise ValueError('o ficheiro ficaria demasiado grande (máx. 10 MB)')
+        # Sem o máximo de 10 MB do ficheiro feito em partes (05/12/2026, decisão do Pedro na página «Sem limites»,
+        # D4; o chat já não o tem desde a D2): o limite de fora é a memória do telemóvel.
+        dados, resumo = _gerar(nova)
         return {'fonte': nova, 'nome': nome, 'formato': formato, 'mime': documentos.MIMES[formato],
                 'dados': dados, 'saida': _saida(attachment_id, nome, formato, dados, resumo, NOTA_DO_APPEND)}
     except ValueError as e:
@@ -209,9 +207,8 @@ def acrescentar(fonte, args, attachment_id):
 
 def gerar(fonte):
     """Os bytes de um ficheiro guardado na conversa, refeito da fonte (para o
-    descarregar outra vez): a fonte de um ficheiro feito em partes já tem as
-    partes cortadas, como no servidor."""
-    return _gerar(fonte, maximo=None)[0]
+    descarregar outra vez)."""
+    return _gerar(fonte)[0]
 
 
 def entrega(texto, pedido, entregues):

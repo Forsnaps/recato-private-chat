@@ -7,7 +7,8 @@
  * O Python deste ecrã. *criarTrabalhador()*: o worker (no browser,
  * `new Worker('./python_trabalhador.js', {type: 'module'})`); *aoPronto()*: uma
  * vez, na primeira resposta.
- * Devolve {criar, acrescentar, gerar, entrega, lerAnexos, ferramentaDosAnexos, fichas, carregar, chamar, encerrar}.
+ * Devolve {criar, acrescentar, gerar, entrega, lerAnexos, ferramentaDosAnexos, fichas, carregar, chamar, ocupado,
+ * encerrar}.
  */
 export function criarPython({ criarTrabalhador, aoPronto }) {
   let trabalhador = null;
@@ -76,6 +77,8 @@ export function criarPython({ criarTrabalhador, aoPronto }) {
     paginas: (pedido, ...ficheiros) => chamar('privada_anexos.paginas', pedido, ...ficheiros),
     /** Carrega um grupo de pacotes.json (o «pdf» só no primeiro PDF). */
     carregar: (grupo) => chamar('carregar', grupo),
+    /** Se há pedidos a meio (03/12/2026: com eles, o «Parar» fecha o Python já — privada.js). */
+    ocupado: () => pendentes.size > 0,
     encerrar: () => falharTodos(Object.assign(new Error('encerrado'), { codigo: 'python' })),
   };
 }

@@ -1,7 +1,7 @@
 // Testes dos textos do ecrã da conversa privada (privada/textos.js).
 // Correm com: npm test
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { TEXTOS, TEXTOS_DA_JANELA, TEXTOS_DO_BROWSER } from '../textos.js';
@@ -43,13 +43,33 @@ test('cada texto existe em português e em inglês', () => {
 });
 
 test('a janela num site (29/11/2026): quem conversa não tem conta nem saldo no Recato', () => {
-  // Quem paga é a empresa do site: a pessoa nunca lê «saldo», nem que tem de carregar, nem «Voltar ao Recato».
-  for (const chave of ['sem_saldo', 'sem_saldo_a_meio', 'saldo_em_uso_espera', 'saldo_em_uso_a_meio', 'maximo_nota',
-    'indisponivel', 'nao_autorizada']) {
-    const [pt, en] = TEXTOS_DA_JANELA[chave] || TEXTOS[chave];
-    assert.doesNotMatch(pt, /saldo|carreg/i, chave);
-    assert.doesNotMatch(en, /balance|top up/i, chave);
+  // Quem paga é a empresa do site: a pessoa nunca lê que tem de carregar, nem «Voltar ao Recato».
+  const daJanela = (chave) => TEXTOS_DA_JANELA[chave] || TEXTOS[chave];
+  const semSaldo = ['sem_saldo', 'sem_saldo_a_meio', 'limite_do_mes', 'limite_do_mes_a_meio'];
+  for (const chave of [...semSaldo, 'saldo_em_uso_espera', 'saldo_em_uso_a_meio', 'maximo_nota', 'nao_autorizada']) {
+    const [pt, en] = daJanela(chave);
+    assert.doesNotMatch(pt, /carreg/i, chave);
+    assert.doesNotMatch(en, /top up/i, chave);
+    // O saldo só aparece quando é ele que para a janela.
+    if (!semSaldo.includes(chave)) {
+      assert.doesNotMatch(pt, /saldo/i, chave);
+      assert.doesNotMatch(en, /balance/i, chave);
+    }
   }
+  // Desde 03/12/2026 diz porque parou (o Pedro: «deve avisar que a conta não tem saldo»): a conta da empresa sem saldo,
+  // ou o limite do mês que o titular pôs a quem paga a chave. «a» e «conta» sempre juntos: um «a» sozinho no fim da
+  // linha lia-se mal.
+  assert.deepEqual(daJanela('sem_saldo'), ['O assistente não está disponível: a conta não tem saldo.',
+    'The assistant isn\'t available: the account has no balance left.']);
+  assert.deepEqual(daJanela('sem_saldo_a_meio'), ['Não consegui terminar: a conta ficou sem saldo.',
+    'I couldn\'t finish: the account has run out of balance.']);
+  assert.deepEqual(daJanela('limite_do_mes'), ['O assistente não está disponível: chegou ao limite de gasto deste mês.',
+    'The assistant isn\'t available: it has reached this month\'s spending limit.']);
+  assert.deepEqual(daJanela('limite_do_mes_a_meio'), ['Não consegui terminar: chegou ao limite de gasto deste mês.',
+    'I couldn\'t finish: this month\'s spending limit has been reached.']);
+  assert.equal(TEXTOS.indisponivel, undefined, 'o «não está disponível de momento», sem porquê, saiu');
+  // Fora da janela (na app e no browser), quem conversa é o dono da conta: os textos dele ficam.
+  assert.deepEqual(TEXTOS.sem_saldo, ['Não tens saldo para continuar.', 'You have no balance left.']);
   assert.match(TEXTOS_DA_JANELA.aviso[0], /Nem o Recato nem esta app o conseguem ler/);
   assert.match(TEXTOS_DA_JANELA.aviso[1], /Neither Recato nor this app can read it/);
   assert.match(TEXTOS_DA_JANELA.aviso[0], /A conversa não fica guardada: quando saíres desta página, desaparece\./);
@@ -105,6 +125,29 @@ test('o aviso do topo fala das imagens, dos documentos e da pesquisa, no telemó
   // O index.html traz o aviso do telemóvel, antes de o código o pôr na língua da conta.
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes(TEXTOS.aviso[0]), 'o aviso do index.html é o do telemóvel');
+});
+
+test('sem sessão, manda abrir pelo menu «Privacidade» da caixa de escrita, com os nomes que o chat mostra (21/11/2026)', (t) => {
+  // Até 21/11/2026 abria-se no botão «Privada»; desde aí é o menu «Privacidade» → «Abrir ecrã privado». A 30/11 o
+  // ecrã ainda mandava procurar o botão, que já não existia.
+  assert.match(TEXTOS.sem_sessao[0], /menu «Privacidade», na caixa de escrita, e depois «Abrir ecrã privado»/);
+  assert.match(TEXTOS.sem_sessao[1], /the «Privacy» menu in the message box, then «Open private screen»/);
+  for (const [chave, [pt, en]] of Object.entries({ ...TEXTOS, ...TEXTOS_DA_JANELA, ...TEXTOS_DO_BROWSER })) {
+    assert.doesNotMatch(pt, /«Privada»/, chave);
+    assert.doesNotMatch(en, /«Private»/, chave);
+  }
+  // Os nomes têm de ser os do chat do Recato. No repositório público o código do chat não existe: salta-se.
+  const chat = new URL('../../../forsnaps/addons/fs_modules/fs_chat_autonomo/', import.meta.url);
+  if (!existsSync(chat)) {
+    t.skip('sem o código do chat do Recato');
+    return;
+  }
+  const menu = readFileSync(new URL('static/src/privada/menu_privacidade.xml', chat), 'utf8');
+  const po = readFileSync(new URL('i18n/en_GB.po', chat), 'utf8');
+  for (const [nome, ingles] of [['Privacidade', 'Privacy'], ['Abrir ecrã privado', 'Open private screen']]) {
+    assert.match(menu, new RegExp(`>\\s*${nome}\\s*<`), `«${nome}» no menu do chat`);
+    assert.equal(po.match(new RegExp(`\\nmsgid "${nome}"\\nmsgstr "([^"]*)"`))?.[1], ingles, `«${nome}» em inglês no chat`);
+  }
 });
 
 test('a conversa privada nunca se grava: nada de histórico, código de recuperação nem lista de conversas (19/11/2026)', () => {

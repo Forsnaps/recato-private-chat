@@ -11,7 +11,7 @@ const PT = {
   interferencia: 'Outra extensão está a mexer nesta página: não dá para confirmar que é a publicada.',
   erro: 'A extensão não conseguiu obter as versões publicadas para conferir esta página.',
   popup_titulo: 'Recato — Conversa privada',
-  popup_explica: 'Abre a conversa privada a partir do Recato (botão «Privada», na caixa de escrita): '
+  popup_explica: 'Abre a conversa privada a partir do Recato (menu «Privacidade», na caixa de escrita, e depois «Abrir ecrã privado»): '
     + 'abre o ecrã que vem dentro desta extensão. Na página privada.recato.ai, a extensão confere se é a publicada.',
   popup_fora: 'Este separador não é a página privada.recato.ai.',
   como_confirmar: 'Como confirmar',
@@ -29,7 +29,7 @@ const EN = {
   interferencia: 'Another extension is changing this page: it cannot be confirmed as the published one.',
   erro: 'The extension could not get the published versions to check this page.',
   popup_titulo: 'Recato — Private chat',
-  popup_explica: 'Open the private chat from Recato (the «Private» button in the message box): it opens the '
+  popup_explica: 'Open the private chat from Recato (the «Privacy» menu in the message box, then «Open private screen»): it opens the '
     + 'screen that comes inside this extension. On the privada.recato.ai page, the extension checks it is the published one.',
   popup_fora: 'This tab is not the privada.recato.ai page.',
   como_confirmar: 'How to check',

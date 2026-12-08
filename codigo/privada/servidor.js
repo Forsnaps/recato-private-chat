@@ -7,7 +7,9 @@
 // erro no código e a versão do ecrã, nunca a mensagem nem nada da conversa).
 
 /** As esperas (ms) antes de voltar a dizer o consumo de um pedido que o carteiro ainda não deu por acabado (a
- *  resposta chegou inteira ao ecrã primeiro, 30/10/2026); depois da última, fica a estimativa do servidor. */
+ *  resposta chegou inteira ao ecrã primeiro, 30/10/2026). Sem fim (D7, 05/12/2026: eram só estas quatro, e depois
+ *  ficava a estimativa): pergunta-se enquanto o carteiro disser «a_correr», a última repete-se. A proteção do
+ *  silêncio é a do servidor: um pedido «a_correr» calado SEM_SINAL_MIN cobra-se pela estimativa e deixa de o ser. */
 export const ESPERAS_DO_CONSUMO_MS = [1000, 2000, 4000, 8000];
 
 /** *esperar(ms)*: entre as vezes que se diz o consumo (nos testes, sem relógio). */
@@ -36,19 +38,17 @@ export function criarServidor(carteiro, sessaoAtual, { esperar = (ms) => new Pro
      *  da cache (*da_cache*, só quando há): cobram-se ao preço dela. *pedido*:
      *  o número que o carteiro deu à resposta (X-Recato-Pedido) — sem ele, o
      *  servidor junta o consumo ao pedido mais antigo por conferir. Se o
-     *  carteiro ainda não acabou o pedido («a_correr»), volta a dizê-lo
-     *  (ESPERAS_DO_CONSUMO_MS). */
+     *  carteiro ainda não acabou o pedido («a_correr»), volta a dizê-lo até
+     *  ele acabar (ESPERAS_DO_CONSUMO_MS). */
     async consumo(usage, bytesImagens = 0, pedido = null) {
       const daCache = Number(usage.prompt_tokens_details?.cached_tokens) || 0;
       const corpo = { entrada: usage.prompt_tokens, saida: usage.completion_tokens, imagens: bytesImagens,
         ...(daCache > 0 ? { da_cache: daCache } : {}), ...(pedido ? { pedido: Number(pedido) } : {}) };
-      let dito = null;
-      for (const espera of [0, ...ESPERAS_DO_CONSUMO_MS]) {
-        if (espera) await esperar(espera);
-        dito = await pedir('/fs_chat/privada/consumo', { metodo: 'POST', corpo });
-        if (dito.estado !== 'a_correr') break;
+      for (let vez = 0; ; vez += 1) {
+        if (vez) await esperar(ESPERAS_DO_CONSUMO_MS[Math.min(vez, ESPERAS_DO_CONSUMO_MS.length) - 1]);
+        const dito = await pedir('/fs_chat/privada/consumo', { metodo: 'POST', corpo });
+        if (dito.estado !== 'a_correr') return dito;
       }
-      return dito;
     },
     /** Como acabou o pedido *pedido* ao modelo (o número que o carteiro lhe deu, X-Recato-Pedido): {estado, corte}
      *  — *corte* 'sem_saldo' ou 'saldo_em_uso' se foi o saldo a cortá-lo a meio (14/11/2026), senão null. */
@@ -76,7 +76,8 @@ export function criarServidor(carteiro, sessaoAtual, { esperar = (ms) => new Pro
      *  do erro no código. */
     avisarFalha: (campos) => pedir('/fs_chat/privada/falha', { metodo: 'POST', corpo: campos }),
     /** O aspeto da janela do Recato num site (29/11/2026, só com o passe de uma janela): {titulo, cor, logotipo,
-     *  sites, disponivel} (fs_chat_autonomo, controllers/janela.py). */
+     *  sites, disponivel} e, sem saldo, o *motivo* — 'saldo' (o da conta acabou) ou 'limite' (quem paga a chave chegou
+     *  ao limite do mês; 03/12/2026) — (fs_chat_autonomo, controllers/janela.py). */
     aspeto: () => pedir('/fs_chat/janela/aspeto'),
   };
 }

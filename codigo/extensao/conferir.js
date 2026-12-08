@@ -9,7 +9,6 @@ import { textos } from './textos.js';
 
 const api = globalThis.browser || globalThis.chrome;
 const t = textos(navigator.language);
-const ESPERA_PELO_MODULO_MS = 60000;
 
 /** A cópia que o browser guardou (a página serve-se com «no-cache»: fica
  *  guardada); se não houver cópia, não se pode conferir esse ficheiro. */
@@ -92,21 +91,39 @@ async function conferirAgora(alem = []) {
   return resultado;
 }
 
+const eOModulo = (entrada) => ficheiroDe(entrada.name) === 'privatemode.wasm' && entrada.responseEnd > 0;
+
+/** Quando o browser acabar de receber o módulo da caixa-forte, sem prazo (D7, 05/12/2026: eram 60 s, e um módulo
+ *  que chegasse depois ficava por conferir). O browser avisa de cada ficheiro recebido (também dos que já chegaram:
+ *  buffered), e enquanto não chega não se gasta nada; sem esse aviso, olha-se de meio em meio segundo. */
+function quandoChegarOModulo() {
+  return new Promise((chegou) => {
+    try {
+      const observador = new PerformanceObserver((lista) => {
+        if (!lista.getEntries().some(eOModulo)) return;
+        observador.disconnect();
+        chegou();
+      });
+      observador.observe({ type: 'resource', buffered: true });
+      return;
+    } catch {
+      // Um browser sem o aviso: vai-se ver.
+    }
+    const ver = () => {
+      if (performance.getEntriesByType('resource').some(eOModulo)) chegou();
+      else setTimeout(ver, 500);
+    };
+    ver();
+  });
+}
+
 /** O módulo da caixa-forte (privatemode.wasm) chega depois da página: confere-
  *  se já e outra vez quando ele chegar. */
 async function iniciar() {
   const primeiro = await conferirAgora();
   if (primeiro?.estado === 'diferente') return;
-  const fim = Date.now() + ESPERA_PELO_MODULO_MS;
-  while (Date.now() < fim) {
-    const modulo = performance.getEntriesByType('resource')
-      .find((e) => ficheiroDe(e.name) === 'privatemode.wasm' && e.responseEnd > 0);
-    if (modulo) {
-      await conferirAgora();
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
+  await quandoChegarOModulo();
+  await conferirAgora();
 }
 
 iniciar();

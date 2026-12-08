@@ -9,8 +9,8 @@
 // endereço). A sessão é o passe que o site lhe dá, e é ao site que pede outro.
 import * as nativo from './nativo.js';
 import {
-  acoesDoSite, avisarOSite, criarChaveDoNavegador, fazerNoSite, passeDoSite, sessaoDaExtensao, sessaoDaLigacao,
-  siteDaJanela,
+  acoesDoSite, avisarOSite, carregadorDaLigacao, criarChaveDoNavegador, fazerNoSite, passeDoSite, sessaoDaExtensao,
+  sessaoDaLigacao, siteDaJanela,
 } from './navegador.js';
 
 /** Quanto tempo antes de o passe de uma janela acabar se pede outro ao site (s): o passe vale uma hora. */
@@ -57,6 +57,9 @@ export function criarPlataforma(janela = globalThis) {
   const chave = criarChaveDoNavegador();
   if (onde === 'janela') {
     const site = siteDaJanela(janela);
+    // Um carregador com versão (D7, 05/12/2026) responde sempre à lista das ações; lê-se já, antes de a sessão tirar a
+    // ligação.
+    const carregadorComVersao = carregadorDaLigacao(janela) > 1;
     return {
       onde,
       // O site onde a janela está: tem de ser um dos que a chave autoriza (aspeto.js, siteAutorizado).
@@ -66,8 +69,10 @@ export function criarPlataforma(janela = globalThis) {
       renovarSessao: () => passeDoSite(site, janela),
       renovarAntesS: RENOVAR_O_PASSE_ANTES_S,
       avisarOSite: (tipo) => avisarOSite(site, tipo, janela),
-      // As ações da app (acoes.js, 30/11/2026): a lista e cada uma, pelo carregador, na página da app.
-      acoesDaApp: () => acoesDoSite(site, janela),
+      // As ações da app (acoes.js, 30/11/2026): a lista e cada uma, pelo carregador, na página da app. A lista, a um
+      // carregador com versão, pede-se sem prazo, até ao «Parar» (*sinal*).
+      carregadorComVersao,
+      acoesDaApp: ({ sinal } = {}) => acoesDoSite(site, janela, { comVersao: carregadorComVersao, sinal }),
       fazerNaApp: (nome, argumentos, opcoes) => fazerNoSite(site, nome, argumentos, opcoes, janela),
       fechar: chave.fechar,
       abrir: chave.abrir,

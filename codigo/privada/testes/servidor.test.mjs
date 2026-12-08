@@ -56,14 +56,17 @@ test('com o pedido ainda «a_correr» no carteiro, volta a dizê-lo, com esperas
   assert.deepEqual(esperas, ESPERAS_DO_CONSUMO_MS.slice(0, 2));
 });
 
-test('se o carteiro nunca acaba, desiste ao fim das esperas (fica a estimativa do servidor)', async () => {
-  const pedidos = servidorQueResponde(...Array.from({ length: ESPERAS_DO_CONSUMO_MS.length + 1 },
-    () => [200, { estado: 'a_correr' }]));
+test('enquanto o carteiro disser «a_correr», volta a perguntar sem fim, com a última espera (D7)', async () => {
+  // Sem desistir ao fim das quatro esperas (D7, 05/12/2026): o gasto real chega quando o carteiro acabar.
+  const pedidos = servidorQueResponde(...Array.from({ length: 10 }, () => [200, { estado: 'a_correr' }]),
+    [200, { estado: 'cobrado' }]);
   const esperas = [];
   const servidor = criarServidor('https://acme.recato.ai', () => 's', { esperar: async (ms) => esperas.push(ms) });
-  assert.deepEqual(await servidor.consumo(usage, 0, 7), { estado: 'a_correr' });
-  assert.equal(pedidos.length, ESPERAS_DO_CONSUMO_MS.length + 1);
-  assert.deepEqual(esperas, ESPERAS_DO_CONSUMO_MS);
+  assert.deepEqual(await servidor.consumo(usage, 0, 7), { estado: 'cobrado' });
+  assert.equal(pedidos.length, 11);
+  const ultima = ESPERAS_DO_CONSUMO_MS.at(-1);
+  assert.deepEqual(esperas, [...ESPERAS_DO_CONSUMO_MS,
+    ...Array.from({ length: 10 - ESPERAS_DO_CONSUMO_MS.length }, () => ultima)]);
 });
 
 test('um erro do servidor chega a quem chama com o estado, sem voltar a tentar', async () => {

@@ -21,8 +21,12 @@ const { PAGINA_DPI, PAGINA_MAX_PIXEIS, PAGINA_JPEG_QUALIDADE } = LIMITES_DAS_PAG
  * (como no chat, fica por ler); um PDF que não abre falha. *pasta*: onde estão
  * o worker e os WebAssembly do pdf.js (no ecrã, pdfjs/ ao lado da página; no
  * painel do Recato Code, que também usa isto desde 19/11/2026, a dele).
+ * *aoPagina(numero)*: depois de cada página, desenhada ou não, um sinal de
+ * vida (03/12/2026: o painel do Recato Code já não tem prazo para as páginas
+ * todas, só larga o pedido com ele calado).
  */
-export async function desenharPaginas(dados, paginas, pasta = new URL('pdfjs/', document.baseURI).href) {
+export async function desenharPaginas(dados, paginas, pasta = new URL('pdfjs/', document.baseURI).href,
+  { aoPagina = null } = {}) {
   GlobalWorkerOptions.workerSrc = `${pasta}pdf.worker.min.js`;
   // Destrói-se a tarefa, que fecha o documento e o worker (no pdf.js 6, o documento já não tem destroy).
   const tarefa = getDocument({ data: new Uint8Array(dados), wasmUrl: pasta, enableXfa: false });
@@ -35,6 +39,7 @@ export async function desenharPaginas(dados, paginas, pasta = new URL('pdfjs/', 
       } catch {
         // Página danificada: fica por ler.
       }
+      aoPagina?.(numero);
     }
     return feitas;
   } finally {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  criarAvisos, eDaRede, eDefeito, eDesteEcra, eFalhaDoEcra, MAX_AVISOS, origemDoEcra, sitioDoErro, tipoDoErro,
+  criarAvisos, eDaRede, eDefeito, eDesteEcra, eFalhaDoEcra, origemDoEcra, sitioDoErro, tipoDoErro,
 } from '../falhas.js';
 
 const PAGINA = 'https://privada.recato.ai/1.0.4/privada.js';
@@ -113,12 +113,15 @@ test('os avisos esperam pelo servidor, levam só os códigos e cada falha vai um
   assert.ok(!avisos.avisar('responder', 'acao', 'não é um erro'));
 });
 
-test(`no máximo ${MAX_AVISOS} avisos por carregamento`, () => {
+test('todas as falhas diferentes de um carregamento são avisadas, cada uma uma vez (D7: sem máximo)', () => {
+  // Eram no máximo 10 por carregamento (D7, 05/12/2026): as seguintes perdiam-se.
   const enviados = [];
   const avisos = criarAvisos({ janela: janela() });
   avisos.ligar((campos) => enviados.push(campos));
-  for (let i = 0; i < MAX_AVISOS + 5; i += 1) avisos.avisar(`sitio_${i}`, 'acao', doV8(TypeError, 'x'));
-  assert.equal(enviados.length, MAX_AVISOS);
+  for (let i = 0; i < 25; i += 1) avisos.avisar(`sitio_${i}`, 'acao', doV8(TypeError, 'x'));
+  for (let i = 0; i < 25; i += 1) avisos.avisar(`sitio_${i}`, 'acao', doV8(TypeError, 'outra vez'));
+  assert.equal(enviados.length, 25);
+  assert.deepEqual(enviados.map((c) => c.onde), Array.from({ length: 25 }, (_, i) => `sitio_${i}`));
 });
 
 test('seFalhar avisa só as falhas do código: não a rede, nem o servidor, nem o «Parar»', () => {

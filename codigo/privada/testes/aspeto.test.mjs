@@ -1,9 +1,24 @@
 // Testes do aspeto da janela do Recato num site (privada/aspeto.js, 29/11/2026): a cor da empresa, a cor do que fica
-// por cima dela e os sites autorizados. Correm com: npm test
+// por cima dela, os sites autorizados e o texto de quando o saldo a para. Correm com: npm test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { COR_POR_OMISSAO, corPorCima, corValida, siteAutorizado } from '../aspeto.js';
+import { chaveDoSemSaldo, COR_POR_OMISSAO, corPorCima, corValida, siteAutorizado } from '../aspeto.js';
+import { TEXTOS, TEXTOS_DA_JANELA } from '../textos.js';
+
+test('sem saldo, a janela diz porquê: o limite do mês de quem paga a chave, ou a conta sem saldo (03/12/2026)', () => {
+  // O motivo vem do aspeto (fs_chat_autonomo, controllers/janela.py): 'limite' ou 'saldo'. Sem ele (o aspeto não
+  // respondeu, ou fora da janela), a conta sem saldo.
+  assert.equal(chaveDoSemSaldo('limite'), 'limite_do_mes');
+  assert.equal(chaveDoSemSaldo('limite', { aMeio: true }), 'limite_do_mes_a_meio');
+  for (const motivo of ['saldo', undefined, null, 'outro', 12]) {
+    assert.equal(chaveDoSemSaldo(motivo), 'sem_saldo', String(motivo));
+    assert.equal(chaveDoSemSaldo(motivo, { aMeio: true }), 'sem_saldo_a_meio', String(motivo));
+  }
+  const naJanela = (chave) => (TEXTOS_DA_JANELA[chave] || TEXTOS[chave])[0];
+  assert.match(naJanela(chaveDoSemSaldo('saldo')), /a conta não tem saldo\.$/);
+  assert.match(naJanela(chaveDoSemSaldo('limite', { aMeio: true })), /chegou ao limite de gasto deste mês\.$/);
+});
 
 test('a cor da empresa: #RRGGBB, senão a do Recato', () => {
   assert.equal(corValida('#7A3B17'), '#7A3B17');

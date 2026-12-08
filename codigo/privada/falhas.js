@@ -5,11 +5,11 @@
 // do erro, que pode trazer texto da conversa, nem nada da conversa. Contam só
 // os erros dos guiões deste ecrã: os de uma extensão do browser metida na
 // página, ou o «Script error.» de um guião de fora, não são nossos; a rede em
-// baixo e as respostas do servidor também não são defeitos. Cada falha vai uma
-// vez, no máximo MAX_AVISOS por carregamento, e sem rede perde-se.
+// baixo e as respostas do servidor também não são defeitos. Cada falha
+// diferente vai uma vez, todas (D7, 05/12/2026: eram no máximo 10 por
+// carregamento, e as seguintes perdiam-se), e sem rede perde-se.
 
 /* global __VERSAO__ */
-export const MAX_AVISOS = 10;
 /** Os motivos que o servidor conhece (MOTIVOS em web/controllers/falhas.py). */
 export const MOTIVOS = new Set(['js', 'acao']);
 const ONDE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -90,7 +90,7 @@ export function sitioDoErro(erro, recurso = null) {
 
 /** Os avisos de um carregamento do ecrã. Até *ligar(enviar)* (a sessão e o servidor só chegam no arranque) ficam à
  *  espera; depois, cada um sai por *enviar(campos)*, sem se esperar pela resposta. */
-export function criarAvisos({ versao = '', maximo = MAX_AVISOS, janela = globalThis } = {}) {
+export function criarAvisos({ versao = '', janela = globalThis } = {}) {
   const vistos = new Set();
   const porEnviar = [];
   let enviar = null;
@@ -111,7 +111,7 @@ export function criarAvisos({ versao = '', maximo = MAX_AVISOS, janela = globalT
     const tipo = tipoDoErro(erro);
     const sitio = sitioDoErro(erro, recurso);
     const chave = [onde, motivo, tipo, sitio].join('|');
-    if (vistos.has(chave) || vistos.size >= maximo) return false;
+    if (vistos.has(chave)) return false;
     vistos.add(chave);
     const campos = { onde, motivo, versao, ...(tipo ? { tipo } : {}), ...(sitio ? { sitio } : {}) };
     if (enviar) mandar(campos);

@@ -1,12 +1,13 @@
 // Testes das imagens da conversa privada (privada/imagens.js): as regras do
-// chat do Recato — janela das 3 últimas mensagens, 8 imagens, 3 MB, as mais
-// recentes primeiro. Correm com: npm test
+// chat do Recato — as imagens da conversa toda que cabem num pedido, as da
+// mensagem atual primeiro e depois as mais recentes (D7, 05/12/2026: eram as
+// das 3 últimas mensagens, no máximo 8 e 3 MB; ver d7_14_imagens.test.mjs).
+// Correm com: npm test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  bytesDe, bytesDescodificados, dimensoesReduzidas, reducoes, LADO_MAXIMO, MAX_BYTES_POR_PEDIDO, MAX_IMAGENS_POR_PEDIDO,
-  MENSAGENS_COM_IMAGENS, paraOModelo, vaiTalComoEsta,
+  bytesDe, bytesDescodificados, dimensoesReduzidas, reducoes, LADO_MAXIMO, paraOModelo, vaiTalComoEsta,
 } from '../imagens.js';
 import { levaImagens, pedidoAoModelo } from '../pesquisa.js';
 
@@ -19,9 +20,6 @@ const imagensDe = (mensagem) => (Array.isArray(mensagem.content)
 
 test('as regras são as do chat do Recato', () => {
   assert.equal(LADO_MAXIMO, 2000);
-  assert.equal(MAX_IMAGENS_POR_PEDIDO, 8);
-  assert.equal(MAX_BYTES_POR_PEDIDO, 3 * 1024 * 1024);
-  assert.equal(MENSAGENS_COM_IMAGENS, 3);
   assert.equal(bytesDe(imagem(100)), 100);
 });
 
@@ -50,29 +48,22 @@ test('a mensagem com imagens vai em blocos de texto e imagem; sem imagens, só t
   assert.ok(!levaImagens(semImagens.mensagens));
 });
 
-test('depois de 3 mensagens só de texto, a imagem deixa de ir e volta o GLM-5.3', () => {
-  const conversa = [eu('Lê isto', [imagem(500)]), recato('466,79 €'), eu('E o IVA?'), recato('87,29 €')];
-  assert.equal(pedidoAoModelo(paraOModelo('S', conversa).mensagens).model, 'glm-5.3-flash',
-    'Na mensagem seguinte a imagem ainda vai (perguntas de seguimento).');
-  conversa.push(eu('E sem IVA?'));
-  assert.equal(pedidoAoModelo(paraOModelo('S', conversa).mensagens).model, 'glm-5.3-flash');
-  conversa.push(recato('379,50 €'), eu('Obrigado. Agora outra coisa: um poema.'));
+test('a imagem continua a ir nas perguntas seguintes, como no chat; sem imagens na conversa, vai o GLM-5.3', () => {
+  const conversa = [eu('Lê isto', [imagem(500)]), recato('466,79 €'), eu('E o IVA?'), recato('87,29 €'),
+    eu('E sem IVA?'), recato('379,50 €'), eu('Obrigado. Agora outra coisa: um poema.')];
   const { mensagens, bytesImagens } = paraOModelo('S', conversa);
-  assert.equal(bytesImagens, 0);
-  assert.equal(mensagens[1].content, 'Lê isto', 'A mensagem antiga fica, só sem a imagem.');
-  assert.equal(pedidoAoModelo(mensagens).model, 'glm-5.3');
+  assert.equal(bytesImagens, 500, 'Até 05/12/2026 deixava de ir depois de 3 mensagens só de texto.');
+  assert.deepEqual(imagensDe(mensagens[1]), [imagem(500)]);
+  assert.equal(pedidoAoModelo(mensagens).model, 'glm-5.3-flash');
+  assert.equal(pedidoAoModelo(paraOModelo('S', [eu('Um poema.')]).mensagens).model, 'glm-5.3');
 });
 
-test('no máximo 8 imagens e 3 MB por pedido, as mais recentes primeiro', () => {
+test('as imagens da conversa vão todas as que cabem no pedido, as mais recentes primeiro', () => {
   const antigas = Array.from({ length: 6 }, (_, i) => imagem(100, String.fromCharCode(66 + i)));
   const novas = Array.from({ length: 5 }, (_, i) => imagem(100, String.fromCharCode(80 + i)));
-  const { mensagens } = paraOModelo('S', [eu('a', antigas), recato('ok'), eu('b', novas)]);
+  const { mensagens } = paraOModelo('S', [eu('a', antigas), recato('ok'), eu('b', novas)], { bytesPorPedido: 900 });
   assert.deepEqual(imagensDe(mensagens[3]), novas, 'As da última mensagem vão todas.');
-  assert.deepEqual(imagensDe(mensagens[1]), antigas.slice(-3), 'Das anteriores, as mais recentes até 8.');
-  const grandes = [imagem(1.4 * 1024 * 1024, 'X'), imagem(1.4 * 1024 * 1024, 'Y'), imagem(1.4 * 1024 * 1024, 'Z')];
-  const porBytes = paraOModelo('S', [eu('c', grandes)]);
-  assert.deepEqual(imagensDe(porBytes.mensagens[1]), grandes.slice(1), 'Três de 1,4 MB não cabem nos 3 MB.');
-  assert.ok(porBytes.bytesImagens <= MAX_BYTES_POR_PEDIDO);
+  assert.deepEqual(imagensDe(mensagens[1]), antigas.slice(-4), 'Das anteriores, as mais recentes que cabem.');
 });
 
 test('uma imagem muito detalhada tenta menos qualidade e depois menos píxeis, até caber', () => {

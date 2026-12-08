@@ -47,21 +47,52 @@ export async function guardarFicheiro(nome, mime, dados) {
   if (r.erro) throw Object.assign(new Error(r.erro), { codigo: r.erro });
 }
 
+/** De quanto em quanto tempo uma resposta a trabalhar dá sinal de vida à app (D7, 05/12/2026): o telemóvel fica
+ *  acordado enquanto os sinais chegarem e adormece quando eles param (TrabalhoPrivadoServico, SILENCIO_MS), em vez
+ *  de ao fim de 3 horas. O sinal é o aviso do começo outra vez: a app que já sabe que a resposta trabalha (e a do
+ *  iPhone) não faz mais nada com ele. À espera do «sim» da pessoa não há sinais: não há trabalho. */
+export const SINAL_DE_VIDA_MS = 60_000;
+
+let sinais = null;
+let aTrabalharAgora = false;
+
+function pararOsSinais() {
+  if (sinais !== null) clearInterval(sinais);
+  sinais = null;
+}
+
+function darSinais(janela) {
+  pararOsSinais();
+  sinais = setInterval(() => {
+    janela.RecatoNativo?.postMessage(JSON.stringify({ tipo: 'trabalho', a_trabalhar: true }));
+  }, SINAL_DE_VIDA_MS);
+  // No Node (os testes) o relógio não segura o processo; no browser é um número.
+  sinais?.unref?.();
+}
+
 /** Diz à app que a conversa privada começou (ou acabou) uma resposta
  *  (28/10/2026, pedido do Pedro: só o «Parar» a para). Enquanto trabalha, a app
  *  mantém este ecrã vivo com a app fechada ou o ecrã desligado, com uma
- *  notificação que tem o «Parar» (TrabalhoPrivadoServico); no fim, se a app
- *  estiver fechada, avisa que a resposta está pronta. Não espera resposta. */
+ *  notificação que tem o «Parar» (TrabalhoPrivadoServico), e recebe um sinal de
+ *  vida por minuto (SINAL_DE_VIDA_MS); no fim, se a app estiver fechada, avisa
+ *  que a resposta está pronta. Não espera resposta. */
 export function avisarTrabalho(aTrabalhar, janela = globalThis) {
-  janela.RecatoNativo?.postMessage(JSON.stringify({ tipo: 'trabalho', a_trabalhar: !!aTrabalhar }));
+  pararOsSinais();
+  if (!janela.RecatoNativo) return;
+  aTrabalharAgora = !!aTrabalhar;
+  janela.RecatoNativo.postMessage(JSON.stringify({ tipo: 'trabalho', a_trabalhar: aTrabalharAgora }));
+  if (aTrabalharAgora) darSinais(janela);
 }
 
 /** Diz à app que a resposta está (ou deixou de estar) à espera da pessoa: uma
  *  pesquisa na web que só sai com o «sim» dela (decisão do Pedro, 28/10/2026:
  *  esperar e avisar). Com a app fechada, a notificação passa a «O Recato
  *  precisa da tua resposta para continuar» e abre a conversa na pergunta.
- *  Não espera resposta. */
+ *  Enquanto espera, sem sinais de vida. Não espera resposta. */
 export function avisarEspera(aEspera, janela = globalThis) {
-  janela.RecatoNativo?.postMessage(JSON.stringify({ tipo: 'espera', a_espera: !!aEspera }));
+  if (!janela.RecatoNativo) return;
+  janela.RecatoNativo.postMessage(JSON.stringify({ tipo: 'espera', a_espera: !!aEspera }));
+  if (aEspera) pararOsSinais();
+  else if (aTrabalharAgora) darSinais(janela);
 }
 

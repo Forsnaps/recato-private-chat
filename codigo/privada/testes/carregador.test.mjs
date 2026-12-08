@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  aMensagemDaJanela, CSS_DO_CARREGADOR, enderecoDaJanela, lerConfiguracao, MENSAGEM_DE_FECHAR, MENSAGEM_DO_PASSE,
-  pedirPasse, TEXTOS_DO_CARREGADOR, topoDaBarra, botaoDoClique,
+  aMensagemDaJanela, CSS_DO_CARREGADOR, enderecoDaJanela, entradaValida, lerConfiguracao, MENSAGEM_DE_FECHAR,
+  MENSAGEM_DO_PASSE, pedirPasse, TEXTOS_DO_CARREGADOR, textoDaFalhaDoPasse, topoDaBarra, botaoDoClique,
 } from '../carregador.js';
 import { MENSAGENS_DA_JANELA, passeDoSite } from '../navegador.js';
+import { TEXTOS_DA_JANELA } from '../textos.js';
 
 const JANELA = 'https://janela.recato.ai';
 const SITE = 'https://acme.pt';
@@ -37,8 +38,9 @@ test('o endereço da janela leva o passe depois do «#», que nunca chega a serv
   assert.equal(url.origin + url.pathname, `${JANELA}/`);
   assert.equal(url.search, '');
   const parametros = new URLSearchParams(url.hash.slice(1));
+  // Com a versão do carregador (D7, 05/12/2026): a janela sabe que ele responde sempre à lista das ações.
   assert.deepEqual(Object.fromEntries(parametros), { sessao: 'p.1', carteiro: 'https://acme.recato.ai', prazo: '3600',
-    lingua: 'en-GB' });
+    lingua: 'en-GB', carregador: '2' });
 });
 
 test('o passe pede-se ao site com o cookie dele, e só serve se trouxer o passe', async () => {
@@ -58,6 +60,61 @@ test('o passe pede-se ao site com o cookie dele, e só serve se trouxer o passe'
   await assert.rejects(pedirPasse('/p', 'pt-PT', responde(200, { sessao: 's' })), /não traz um passe/);
   await assert.rejects(pedirPasse('/p', 'pt-PT', responde(200, { sessao: 's', carteiro: 'c', prazo: 0 })));
   await assert.rejects(pedirPasse('/p', 'pt-PT', responde(200, null)), /não traz um passe/);
+});
+
+test('o passe recusado com 402: o painel diz que a conta não tem saldo; as outras falhas, a geral (03/12/2026)', async () => {
+  // O 402 do passe (fs_chat_autonomo, controllers/janela.py): no Recato completo, a conta da app sem saldo para a conta
+  // de um cliente novo. O site passa-o como o recebe ({"erro": "sem_saldo"} ou {"error": "no_balance"}).
+  const falha = (status, corpo) => pedirPasse('/p', 'pt-PT', async () => ({ ok: false, status, json: async () => corpo }))
+    .then(() => assert.fail('o passe não podia servir'), (erro) => erro);
+  for (const corpo of [{ erro: 'sem_saldo' }, { error: 'no_balance' }, null]) {
+    const erro = await falha(402, corpo);
+    assert.equal(erro.status, 402);
+    assert.equal(textoDaFalhaDoPasse(erro), 'sem_saldo');
+  }
+  for (const status of [400, 401, 403, 500, 503]) {
+    assert.equal(textoDaFalhaDoPasse(await falha(status, {})), 'erro', String(status));
+  }
+  // O 403 «setor» (07/12/2026): o Recato completo não existe naquela conta, e o painel di-lo em vez do texto geral.
+  for (const corpo of [{ erro: 'setor' }, { error: 'sector' }]) {
+    const erro = await falha(403, corpo);
+    assert.equal(erro.status, 403);
+    assert.equal(textoDaFalhaDoPasse(erro), 'sem_setor');
+  }
+  assert.deepEqual(TEXTOS_DO_CARREGADOR.sem_setor,
+                   ['O assistente não está disponível: o Recato completo só existe nas contas do setor Programação.',
+                    'The assistant isn\'t available: the full Recato only exists in Programming sector accounts.']);
+  // Um 403 sem corpo, ou com um corpo que não é JSON, continua a ser a falha geral.
+  assert.equal(textoDaFalhaDoPasse(await falha(403, null)), 'erro');
+  const semJson = await pedirPasse('/p', 'pt-PT', async () => ({
+    ok: false, status: 403, json: async () => { throw new SyntaxError('sem JSON'); },
+  })).then(() => assert.fail('o passe não podia servir'), (erro) => erro);
+  assert.equal(semJson.status, 403);
+  assert.equal(semJson.motivo, undefined);
+  assert.equal(textoDaFalhaDoPasse(semJson), 'erro');
+  assert.equal(textoDaFalhaDoPasse(new TypeError('Failed to fetch')), 'erro', 'sem rede');
+  assert.equal(textoDaFalhaDoPasse(new Error('passe: a resposta não traz um passe')), 'erro');
+  // O mesmo texto da janela, com «a» e «conta» sempre juntos.
+  assert.deepEqual(TEXTOS_DO_CARREGADOR.sem_saldo, TEXTOS_DA_JANELA.sem_saldo);
+  assert.deepEqual(TEXTOS_DO_CARREGADOR.sem_saldo, ['O assistente não está disponível: a conta não tem saldo.',
+    'The assistant isn\'t available: the account has no balance left.']);
+});
+
+test('o Recato completo: o passe traz o endereço de entrada na conta, com os nomes das duas línguas', async () => {
+  // 01/12/2026 (fs_chat_autonomo, janela_completa.py): em vez da sessão da conversa privada, o endereço onde a
+  // pessoa entra na conta, com o token depois do «#».
+  const responde = (corpo) => async () => ({ ok: true, status: 200, json: async () => corpo });
+  const entrada = 'https://acme.recato.ai/fs_chat/janela/entrar?janela=3#t=abc.def&lingua=pt-PT';
+  assert.deepEqual(await pedirPasse('/p', 'pt-PT', responde({ entrada, prazo: 120, lingua: 'pt-PT' })),
+    { entrada, lingua: 'pt-PT' });
+  assert.deepEqual(await pedirPasse('/p', 'en-GB', responde({ entry: entrada, expires_in: 120, language: 'en-GB' })),
+    { entrada, lingua: 'en-GB' });
+  // Só https (ou o computador do programador): um endereço estranho não abre nada.
+  await assert.rejects(pedirPasse('/p', 'pt-PT', responde({ entrada: 'javascript:alert(1)' })), /não traz um passe/);
+  await assert.rejects(pedirPasse('/p', 'pt-PT', responde({ entrada: 'http://acme.recato.ai/x' })), /não traz um passe/);
+  assert.equal(entradaValida('http://localhost:28821/fs_chat/janela/entrar'), 'http://localhost:28821/fs_chat/janela/entrar');
+  assert.equal(entradaValida('ftp://x'), '');
+  assert.equal(entradaValida(null), '');
 });
 
 test('os nomes em inglês, para os programadores de fora, valem o mesmo que os portugueses', async () => {

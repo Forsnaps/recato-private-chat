@@ -83,6 +83,14 @@ test('erros: os mesmos textos do chat, para o modelo', () => {
   assert.match(JSON.parse(chamar('acrescentar', null, { content: 'x' }, 2).erro).error, /^ficheiro não encontrado/);
 });
 
+test('um ficheiro feito em partes passa dos 10 MB: já não há esse máximo (D4, 05/12/2026)', () => {
+  const grande = 'a'.repeat(11 * 1024 * 1024);
+  const mais = chamar('acrescentar', { format: 'md', name: 'grande.md', content: grande }, { content: 'fim' }, 2);
+  assert.equal(mais.erro, undefined, 'Antes: «o ficheiro ficaria demasiado grande (máx. 10 MB)».');
+  assert.ok(mais.dados.length > 11 * 1024 * 1024);
+  assert.match(new TextDecoder().decode(mais.dados.slice(-10)), /fim$/);
+});
+
 /** À cabeça de cada .py do ecrã (python_do_chat.py DIREITOS). */
 const DIREITOS = '# Copyright (c) 2026 Forsnaps AI - Soluções Tecnológicas, Unipessoal Lda.\n'
   + '# Todos os direitos reservados (all rights reserved) — ver privada/licencas.txt.\n';
@@ -175,6 +183,31 @@ test('o cliente do worker: um pedido de cada vez por id, erros e um worker caíd
   assert.equal(antes.terminado, true);
   python.gerar({});
   assert.notEqual(trabalhador, antes, 'O pedido seguinte cria outro worker.');
+});
+
+test('o «Parar» com o Python ocupado fecha-o já: os pedidos a meio falham, e o seguinte cria outro', async () => {
+  // 03/12/2026, regra do Pedro: «Em todo este projeto não quero limites, quero apenas a proteção do silêncio». Um
+  // documento grande lê-se de uma vez, sem olhar para o «Parar» (privada.js, pararResposta).
+  let trabalhador;
+  const python = criarPython({ criarTrabalhador: () => {
+    trabalhador = { postMessage() {}, terminate() { this.terminado = true; } };
+    return trabalhador;
+  } });
+  assert.equal(python.ocupado(), false);
+  const lendo = python.lerAnexos('{}', new Uint8Array([1]));
+  assert.equal(python.ocupado(), true);
+  const antes = trabalhador;
+  python.encerrar();
+  await assert.rejects(lendo, { message: 'encerrado', codigo: 'python' });
+  assert.equal(antes.terminado, true);
+  assert.equal(python.ocupado(), false);
+  python.gerar({});
+  assert.notEqual(trabalhador, antes, 'O pedido seguinte cria outro worker.');
+  // O ecrã fecha-o só com ele ocupado, antes de parar a resposta.
+  const ecra = fs.readFileSync(new URL('../privada.js', import.meta.url), 'utf8');
+  const parar = ecra.slice(ecra.indexOf('function pararResposta() {'), ecra.indexOf('\n}\n', ecra.indexOf('function pararResposta() {')));
+  assert.ok(parar.indexOf('if (python.ocupado()) python.encerrar();') > 0
+    && parar.indexOf('if (python.ocupado()) python.encerrar();') < parar.indexOf('paragem.abort();'), parar);
 });
 
 test('o cliente avisa uma vez, na primeira resposta, que o Python está pronto', async () => {

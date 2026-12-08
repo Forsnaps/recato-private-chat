@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 import {
   blocoDaData, cicloNoFim, comTentativas, degenerado, desistiuEmBaixo, ESPERAS_S, esperarComSinal, FERRAMENTAS, lerFluxo,
   levaImagens,
-  MAX_RONDAS, MAX_TOKENS, MODELO, MODELO_DAS_IMAGENS, NIVEL_MAXIMO, NIVEL_NORMAL, nivelDa, NOMES_PARA_O_MODELO,
-  comNomesDoModelo, PRAZO_DAS_TENTATIVAS_S,
+  MAX_TOKENS, MODELO, MODELO_DAS_IMAGENS, NIVEL_MAXIMO, NIVEL_NORMAL, nivelDa, NOMES_PARA_O_MODELO,
+  comNomesDoModelo, PRAZO_DAS_TENTATIVAS_S, SEM_PRAZO_MS,
   pedidoAoModelo, pedidoDaPesquisa, PESQUISA_FALHADA, PESQUISA_RECUSADA, REGRAS_DA_PESQUISA, responder,
   RespostaEmCiclo, RespostaParada, RespostaSemSaldo, TENTATIVAS_SEM_ESTADO, tentarOutraVez, eSaldoEmUso, falhaDoFluxo,
 } from '../pesquisa.js';
@@ -86,17 +86,29 @@ test('nenhum outro modelo nem fornecedor aparece no código do ecrã', () => {
     'hostyourai', 'openai.com', 'anthropic', 'linkup.so']) {
     assert.ok(!codigo.toLowerCase().includes(proibido), `«${proibido}» no código do ecrã`);
   }
-  // Só três sítios escolhem o modelo: a conversa (pedidoAoModelo), as fichas
+  // Só quatro sítios escolhem o modelo: a conversa (pedidoAoModelo), as fichas
   // dos anexos grandes (privada.js, 27/10/2026), que só o tiram da lista
-  // MODELOS_DAS_FICHAS (o GLM-5.3 e o Flash), e as páginas digitalizadas dos
-  // PDF (30/10/2026), que vão só ao Flash, como as imagens.
+  // MODELOS_DAS_FICHAS (o GLM-5.3 e o Flash), as páginas digitalizadas dos
+  // PDF (30/10/2026) e a descrição das imagens que não cabem no pedido
+  // (privada.js, V37 de 06/12/2026), as duas últimas só ao Flash, como as
+  // imagens.
   const escolhas = codigo.match(/model: [^,\n]+/g) || [];
-  assert.deepEqual(escolhas.sort(), ['model: MODELO_DAS_IMAGENS', 'model: imagens ? MODELO_DAS_IMAGENS : MODELO',
-    'model: modelo']);
+  assert.deepEqual(escolhas.sort(), ['model: MODELO_DAS_IMAGENS', 'model: MODELO_DAS_IMAGENS',
+    'model: imagens ? MODELO_DAS_IMAGENS : MODELO', 'model: modelo']);
   assert.match(fs.readFileSync(`${PASTA}privada.js`, 'utf8'),
     /const MODELOS_DAS_FICHAS = \[MODELO, MODELO_DAS_IMAGENS\];[\s\S]*for \(const modelo of MODELOS_DAS_FICHAS\)/);
   const modelos = new Set(codigo.match(/'glm-[0-9a-z.-]+'/g));
   assert.deepEqual([...modelos].sort(), ["'glm-5.3'", "'glm-5.3-flash'"], 'Só estes dois nomes de modelos.');
+});
+
+test('sem prazo nos modelos: o maior tempo que o relógio aceita, dado pelo ecrã à biblioteca da OpenAI', () => {
+  // 03/12/2026, regra do Pedro: «Em todo este projeto não quero limites, quero apenas a proteção do silêncio». A
+  // biblioteca desistia ao fim de 10 min até chegar a resposta; acima de 2^31 - 1 ms o relógio dispara logo.
+  assert.equal(SEM_PRAZO_MS, 2 ** 31 - 1);
+  const ecra = fs.readFileSync(`${PASTA}privada.js`, 'utf8');
+  const inicio = ecra.indexOf('cliente = new PrivatemodeAI({');
+  assert.ok(inicio > 0, 'o ecrã cria o cliente da cifra');
+  assert.ok(ecra.slice(inicio, ecra.indexOf('\n  });', inicio)).includes('openAIOptions: { timeout: SEM_PRAZO_MS },'));
 });
 
 test('as ferramentas e as regras são as da pesquisa do chat', () => {
@@ -254,17 +266,17 @@ test('sem saldo para a pesquisa, a resposta para (o ecrã diz porquê)', async (
   }), (e) => e.status === 402);
 });
 
-test('ao máximo, todas as rondas vão em «max»; depois de MAX_RONDAS o modelo responde sem ferramentas', async () => {
-  const rondas = Array.from({ length: MAX_RONDAS }, (_, i) => ferramenta(0, `c${i}`, 'web_search', `{"query":"q${i}"}`));
+test('ao máximo, todas as rondas vão em «max»; sem máximo de rondas, as ferramentas vão em todas (D7)', async () => {
+  // Mais rondas do que as 6 de antes (D7, 05/12/2026): a ferramenta continua lá até o modelo responder sozinho.
+  const rondas = Array.from({ length: 10 }, (_, i) => ferramenta(0, `c${i}`, 'web_search', `{"query":"q${i}"}`));
   const modelo = modeloFalso(...rondas, [texto('Fim.')]);
   const resposta = await responder({
     mensagens: [], nivel: NIVEL_MAXIMO, pedir: modelo.pedir, confirmar: async () => true, pesquisar: async () => '{}',
   });
   assert.equal(resposta, 'Fim.');
-  assert.equal(modelo.pedidos.length, MAX_RONDAS + 1);
+  assert.equal(modelo.pedidos.length, 11);
   assert.ok(modelo.pedidos.every((p) => p.reasoning_effort === 'max'));
-  assert.ok(modelo.pedidos.slice(0, -1).every((p) => p.tools));
-  assert.equal(modelo.pedidos.at(-1).tools, undefined);
+  assert.ok(modelo.pedidos.every((p) => p.tools), 'Nenhuma ronda vai sem ferramentas.');
 });
 
 test('um pedido de ferramenta sem id leva um, e o resultado volta com o mesmo', async () => {
@@ -314,6 +326,37 @@ test('a caixa marcada com «Não pesquisar» não autoriza nada; desligar volta 
   conversa.pesquisaSemPerguntar = false; // a etiqueta «×»
   await confirmar({ frase: 'z' });
   assert.equal(perguntas, 2);
+});
+
+test('D6: uma página já aceite nesta conversa não volta a perguntar (o modelo lê-a aos bocados)', async () => {
+  const { confirmacaoDaConversa } = await import('../pesquisa.js');
+  const perguntas = [];
+  const linhas = [];
+  let guardada = 0;
+  const conversa = { mensagens: [] };
+  const respostas = [{ sim: true, sempre: false }, { sim: false, sempre: false }, { sim: true, sempre: false }];
+  const confirmar = confirmacaoDaConversa(conversa, {
+    perguntar: async (pedido) => { perguntas.push(pedido.endereco || pedido.frase); return respostas.shift(); },
+    semPerguntar: (pedido) => linhas.push(pedido.endereco),
+    aoMudar: () => { guardada += 1; },
+  });
+  const pagina = { tipo: 'pagina', endereco: 'https://dre.pt/lei' };
+  assert.equal(await confirmar(pagina), true);
+  assert.deepEqual(conversa.paginasAceites, ['https://dre.pt/lei'], 'A página aceite fica na conversa.');
+  assert.equal(guardada, 1, 'E guarda-se com ela.');
+  assert.equal(await confirmar({ ...pagina }), true, 'O bocado seguinte da mesma página não pergunta.');
+  assert.deepEqual(linhas, ['https://dre.pt/lei'], 'Fica à vista a linha do que se abriu.');
+  assert.equal(conversa.pesquisaSemPerguntar, undefined, 'Não liga o «sem perguntar» da conversa toda.');
+
+  assert.equal(await confirmar({ tipo: 'pagina', endereco: 'https://outra.pt/' }), false, 'Outro endereço pergunta.');
+  assert.deepEqual(conversa.paginasAceites, ['https://dre.pt/lei'], 'Uma página recusada não fica aceite.');
+  assert.equal(await confirmar({ tipo: 'pesquisa', frase: 'dre.pt/lei' }), true);
+  assert.deepEqual(perguntas, ['https://dre.pt/lei', 'https://outra.pt/', 'dre.pt/lei'], 'As pesquisas perguntam como antes.');
+
+  const outra = { mensagens: [] };
+  const naOutra = [];
+  await confirmacaoDaConversa(outra, { perguntar: async (p) => { naOutra.push(p.endereco); return { sim: false, sempre: false }; } })(pagina);
+  assert.deepEqual(naOutra, ['https://dre.pt/lei'], 'Numa conversa nova volta a perguntar.');
 });
 
 test('o consumo de cada ronda vai com o número do pedido do carteiro, quando o fluxo o traz', async () => {
@@ -502,6 +545,75 @@ test('comTentativas: esperas cada vez maiores até ao prazo; sem saldo, logo; o 
       return esperarComSinal(ms, sinal);
     },
   }), (e) => e instanceof RespostaParada && e.texto === 'a meio');
+});
+
+test('comTentativas: o semRede recebe a falha, e sem rede tenta-se mais do que as vezes de sempre', async () => {
+  // 06/12/2026: o editor vê se é a rede pelo código da falha e pelo computador que acordou (vscode-recato, sono.js).
+  const semNome = new TypeError('fetch failed');
+  const vistas = [];
+  let vezes = 0;
+  const feito = await comTentativas(async () => {
+    vezes += 1;
+    if (vezes <= 6) throw semNome;
+    return 'deu';
+  }, {
+    esperar: async () => {},
+    semRede: (erro) => {
+      vistas.push(erro);
+      return true;
+    },
+  });
+  assert.equal(feito, 'deu');
+  assert.equal(vezes, 7);
+  assert.equal(vistas.length, 6);
+  assert.ok(vistas.every((e) => e === semNome));
+  // Com rede, a mesma falha sem estado tenta-se só as vezes de sempre.
+  let comRede = 0;
+  await assert.rejects(comTentativas(async () => {
+    comRede += 1;
+    throw semNome;
+  }, { esperar: async () => {}, semRede: () => false }), (e) => e === semNome);
+  assert.equal(comRede, 4);
+});
+
+test('comTentativas: a vez do saldo não conta para o prazo; espera o que for preciso, e o «Parar» acaba-a', async () => {
+  // 03/12/2026, regra do Pedro: «Em todo este projeto não quero limites, quero apenas a proteção do silêncio». Com o
+  // saldo reservado por outras respostas em curso, o servidor responde (429 «saldo_em_uso»): não é silêncio.
+  const saldoEmUso = Object.assign(new Error('429'), { status: 429, error: { erro: 'saldo_em_uso' } });
+  const emBaixo = Object.assign(new Error('HTTP 503'), { status: 503 });
+  // Uma hora à vez (60 esperas de 60 s, o dobro do prazo), e a resposta chega.
+  let vezes = 0;
+  let esperado = 0;
+  const feito = await comTentativas(async () => {
+    vezes += 1;
+    if (vezes <= 65) throw saldoEmUso;
+    return 'resposta';
+  }, { esperar: async (ms) => { esperado += ms / 1000; } });
+  assert.equal(feito, 'resposta');
+  assert.ok(esperado > 2 * PRAZO_DAS_TENTATIVAS_S, `esperou ${esperado} s`);
+  // Misturadas, só as do servidor em baixo contam: o prazo é o de sempre, somado só com elas.
+  let emBaixoEsperado = 0;
+  vezes = 0;
+  await assert.rejects(comTentativas(async () => {
+    vezes += 1;
+    throw vezes % 2 ? saldoEmUso : emBaixo;
+  }, {
+    esperar: async (ms) => {
+      if (vezes % 2 === 0) emBaixoEsperado += ms / 1000;
+    },
+  }), (e) => e === emBaixo);
+  assert.ok(emBaixoEsperado <= PRAZO_DAS_TENTATIVAS_S && emBaixoEsperado > PRAZO_DAS_TENTATIVAS_S - ESPERAS_S.at(-1),
+    `as esperas do servidor em baixo somaram ${emBaixoEsperado} s`);
+  // O «Parar» acaba a espera pela vez.
+  const paragem = new AbortController();
+  await assert.rejects(comTentativas(async () => { throw saldoEmUso; }, {
+    sinal: paragem.signal,
+    texto: () => 'à espera',
+    esperar: (ms, sinal) => {
+      paragem.abort();
+      return esperarComSinal(ms, sinal);
+    },
+  }), (e) => e instanceof RespostaParada && e.texto === 'à espera');
 });
 
 test('esperarComSinal: espera o tempo pedido, ou acaba logo com o «Parar»', async () => {

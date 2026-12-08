@@ -36,29 +36,31 @@
 // Os documentos anexados (27/10/2026, decisão do Pedro): PDF, Word, Excel,
 // PowerPoint e texto, lidos e editados neste ecrã pelo mesmo código do chat
 // (anexos.js); o texto deles vai com a mensagem à caixa-forte, e os
-// originais ficam em memória (e, os que couberem, com uma resposta à espera).
+// originais ficam em memória (e com uma resposta à espera, se o aparelho
+// tiver espaço para eles).
 import { PrivatemodeAI } from 'privatemode-ai';
 
 import {
-  ferramentasDasAcoes, linhasDosArgumentos, PREFIXO_DAS_ACOES, regrasDasAcoes, resultadoDaAcao, resumoDosArgumentos,
+  bocadoDoResultado, ferramentasDaJanela, LER_RESULTADO_DA_APP, linhasDosArgumentos, notaDasAcoes, PREFIXO_DAS_ACOES,
+  regrasDasAcoes, resultadoDaAcao, resumoDosArgumentos, semNotaDasAcoes,
 } from './acoes.js';
 import {
-  comOsAnexos, deBase64, eDocumento, fazerFichas, ferramentaDosAnexos, ficheirosParaLer, LIMITES_DOS_ANEXOS,
-  lerAnexos, lerAsPaginas, MAX_TOKENS_DAS_FICHAS, originaisParaGuardar, REGRA_DAS_FICHAS, temFichas, textoDosAnexos,
-  textoDosAnexosComFicha,
+  comOsAnexos, deBase64, eDocumento, fazerFichas, ferramentaDosAnexos, ficheirosParaLer, HISTORICO,
+  LIMITES_DOS_ANEXOS, lerAnexos, lerAsPaginas, MAX_TOKENS_DAS_FICHAS, orcamentoDoHistorico, originaisParaGuardar,
+  REGRA_DAS_FICHAS, temFichas, textoDosAnexos, textoParaProcurar,
 } from './anexos.js';
-import { corPorCima, corValida, siteAutorizado } from './aspeto.js';
+import { chaveDoSemSaldo, corPorCima, corValida, siteAutorizado } from './aspeto.js';
 import { b64, de64 } from './bytes.js';
 import { criarEsperas, fluxoGuardado, quandoAVista } from './espera.js';
 import { avisos, eDaRede } from './falhas.js';
 import { REGRAS_DOS_FICHEIROS } from './ficheiros.js';
-import { MAX_IMAGENS_POR_PEDIDO, paraOModelo, prepararImagem } from './imagens.js';
+import { descreverAsDeFora, paraOModelo, prepararImagem, PROMPT_DESCREVER } from './imagens.js';
 import { desenharPaginas } from './paginas.js';
 import { armazemIndexedDB, enderecoDoRecato, linguaDaLigacao } from './navegador.js';
 import {
   blocoDaData, comTentativas, confirmacaoDaConversa, desistiuEmBaixo, eSaldoEmUso, esperarComSinal,
-  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_MAXIMO, NIVEL_NORMAL, REGRAS_DA_PESQUISA, responder,
-  RespostaParada, RespostaSemSaldo,
+  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_MAXIMO, NIVEL_NORMAL, pedidoAoModelo, REGRAS_DA_PESQUISA,
+  responder, RespostaParada, RespostaSemSaldo, SEM_PRAZO_MS,
 } from './pesquisa.js';
 import { criarPlataforma } from './plataforma.js';
 import { criarPython } from './python.js';
@@ -244,18 +246,20 @@ let confirmacaoPendente = null;
 
 /** As ações que a app oferece: a última lista que o carregador deu. */
 let acoesDaApp = [];
-/** Se o carregador responde à lista: null antes da 1.ª vez; false se não respondeu (um carregador de antes das
- *  ações) — e não se volta a perguntar, para não atrasar cada resposta. */
-let carregadorComAcoes = null;
+/** Se o carregador responde à lista: true num com versão (D7, 05/12/2026: responde sempre, e pergunta-se-lhe antes de
+ *  cada resposta, sem prazo); num sem versão, null antes da 1.ª vez e false se não respondeu nos 3 s (pode ser de
+ *  antes das ações) — e a esse não se volta a perguntar, para não atrasar cada resposta. */
+let carregadorComAcoes = plataforma.carregadorComVersao ? true : null;
 
 /** O aviso do topo: na janela de uma app com ações, diz que a app vê os pedidos que o assistente lhe faz. */
 const textoDoAviso = () => t(NA_JANELA && acoesDaApp.length ? 'aviso_com_acoes' : 'aviso');
 
 /** As ações da app, perguntadas ao carregador antes de cada resposta: a app pode trocá-las quando quiser. Fora da
- *  janela, nenhuma. Se ele já respondeu antes e agora não (a página ocupada), ficam as que ele deu da última vez. */
-async function lerAsAcoesDaApp() {
+ *  janela, nenhuma. Um carregador com versão espera-se o que for preciso (a página da app pode estar ocupada), até ao
+ *  *sinal* (o «Parar»): ficam então as que ele deu da última vez, como num sem versão que já respondeu e agora não. */
+async function lerAsAcoesDaApp(sinal = null) {
   if (!NA_JANELA || carregadorComAcoes === false) return [];
-  const lista = await plataforma.acoesDaApp();
+  const lista = await plataforma.acoesDaApp({ sinal });
   if (lista === null) {
     if (carregadorComAcoes === null) carregadorComAcoes = false;
     return acoesDaApp;
@@ -322,17 +326,26 @@ function confirmarAcao(acao, argumentos, resposta) {
 
 /** As ações da app para uma resposta (responder, em pesquisa.js): as ferramentas do modelo e quem as faz — as que
  *  mudam dados só com o «sim» da pessoa (confirmarAcao), todas pelo carregador, na página da app. Na *resposta* fica a
- *  etapa; o *sinal* é o «Parar». */
-function acoesDaResposta(acoes, resposta, sinal) {
+ *  etapa; o *sinal* é o «Parar». Em *feitas* fica o que cada uma deu ({titulo, estado}), para a nota da resposta
+ *  (acoes.js, notaDasAcoes). Os resultados longos ficam inteiros durante a resposta, e o modelo lê-os aos bocados
+ *  com ler_resultado_da_app, sem nada no ecrã (D7, 05/12/2026: cortavam-se nos 30 000 carateres). */
+function acoesDaResposta(acoes, resposta, sinal, feitas = []) {
+  const resultados = [];
   return {
-    ferramentas: ferramentasDasAcoes(acoes, LINGUA),
+    ferramentas: ferramentasDaJanela(acoes, LINGUA),
+    // As que mudam dados: uma mudança dada como feita sem nenhuma delas tem a ronda de reparação (pesquisa.js).
+    mudam: new Set(acoes.filter((a) => !a.soLeitura).map((a) => `${PREFIXO_DAS_ACOES}${a.nome}`)),
     executar: async (nome, argumentos) => {
+      if (nome === LER_RESULTADO_DA_APP) return bocadoDoResultado(resultados, argumentos, LINGUA);
       const acao = acoes.find((a) => `${PREFIXO_DAS_ACOES}${a.nome}` === nome);
       if (!acao) return resultadoDaAcao({ ok: false, erro: 'desconhecida' });
       let linha = null;
       if (!acao.soLeitura) {
         const decisao = await confirmarAcao(acao, argumentos, resposta);
-        if (!decisao.sim) return resultadoDaAcao({ ok: false, erro: 'recusada' });
+        if (!decisao.sim) {
+          feitas.push({ titulo: acao.titulo, estado: 'recusado' });
+          return resultadoDaAcao({ ok: false, erro: 'recusada' });
+        }
         ({ linha } = decisao);
       }
       mostrar(resposta, t(acao.soLeitura ? 'a_consultar_a_app' : 'a_fazer_na_app'));
@@ -340,13 +353,17 @@ function acoesDaResposta(acoes, resposta, sinal) {
       // acabá-la na mesma, e a linha di-lo.
       const feito = await plataforma.fazerNaApp(acao.nome, argumentos, { confirmada: !acao.soLeitura, sinal })
         .catch((e) => {
-          if (linha) linhaDaAcao(acao, argumentos, 'app_parado', resposta, linha);
+          if (linha) {
+            linhaDaAcao(acao, argumentos, 'app_parado', resposta, linha);
+            feitas.push({ titulo: acao.titulo, estado: 'parado' });
+          }
           throw e;
         });
       const ok = feito?.ok === true;
       linhaDaAcao(acao, argumentos, !ok ? 'app_falhou' : acao.soLeitura ? 'app_consultado' : 'app_feito', resposta,
         linha);
-      return resultadoDaAcao(feito);
+      feitas.push({ titulo: acao.titulo, estado: !ok ? 'falhou' : acao.soLeitura ? 'consultado' : 'feito' });
+      return resultadoDaAcao(feito, resultados, LINGUA);
     },
   };
 }
@@ -380,6 +397,10 @@ function pararResposta() {
   confirmacaoPendente?.(false);
   // O servidor também deixa de receber a resposta (com o ecrã fechado, ela continuava).
   esperaAtual?.parar();
+  // O Python a meio (03/12/2026, regra do Pedro: «Em todo este projeto não quero limites, quero apenas a proteção do
+  // silêncio»): um documento grande lê-se (e um ficheiro grande faz-se) de uma vez, sem olhar para o «Parar», e a
+  // resposta só parava quando ele acabasse. Fecha-se já; o pedido seguinte arranca outro.
+  if (python.ocupado()) python.encerrar();
   paragem.abort();
 }
 
@@ -425,8 +446,8 @@ function guardarBytes(ficheiro, dados) {
 
 // ── os documentos anexados (anexos.js, 27/10/2026) ──────────────────
 // Os originais de cada conversa ficam em memória enquanto o ecrã está aberto;
-// os que couberem vão com uma resposta à espera (conversa.originais, em
-// base64; ver instantaneo).
+// vão todos com uma resposta à espera (conversa.originais, em base64; ver
+// instantaneo), se o aparelho tiver espaço (espera.js, guardar).
 
 const memoriaDosAnexos = new WeakMap();
 
@@ -469,15 +490,18 @@ async function gerarDaFonte(conversa, fonte, id = null) {
 const AUTOR_DAS_EDICOES = 'Recato';
 
 /** read_document, edit_document e procurar_nos_anexos de uma conversa, para
- *  a resposta (pesquisa.js). */
-function anexosDaConversa(conversa, aoEtapa) {
+ *  a resposta (pesquisa.js). A procura entra, como no chat, se o *pedido* (as
+ *  mensagens dele) não leva o texto de todos os anexos: os com ficha, ou os
+ *  que já não couberam nele (anexos.js, textoParaProcurar). */
+function anexosDaConversa(conversa, aoEtapa, pedido = []) {
+  const contexto = textoParaProcurar(conversa.mensagens, pedido);
   return {
     autor: AUTOR_DAS_EDICOES,
-    comFichas: temFichas(conversa.mensagens),
+    comFichas: temFichas(conversa.mensagens) || !!contexto,
     executar: (nome, argumentos) => ferramentaDosAnexos(nome, argumentos, {
       python, ficheiros: ficheirosParaLer(conversa.mensagens), bytesDe: (id) => bytesDoFicheiro(conversa, id),
-      contexto: textoDosAnexosComFicha(conversa.mensagens), novoId: ficheirosDaConversa(conversa).novoId,
-      autor: AUTOR_DAS_EDICOES, lingua: LINGUA, etapa: aoEtapa }),
+      contexto, novoId: ficheirosDaConversa(conversa).novoId, autor: AUTOR_DAS_EDICOES, lingua: LINGUA,
+      etapa: aoEtapa }),
   };
 }
 
@@ -529,6 +553,31 @@ async function chamarParaAsPaginas(pedido, sinal) {
     if (e && typeof e === 'object' && desistiuEmBaixo(e, globalThis.navigator?.onLine === false)) e.emBaixo = true;
     throw e;
   }
+}
+
+/** A descrição de uma imagem da conversa que não cabe no pedido (V37, D7, 06/12/2026): o pedido do chat
+ *  (_descrever_anexo) ao modelo das imagens da caixa-forte, com o consumo ao servidor e os bytes da imagem. Com a rede
+ *  ou o servidor em baixo volta a tentar; o «Parar» (*sinal*) acaba com tudo. */
+async function descreverImagem(url, sinal) {
+  const messages = [{ role: 'system', content: PROMPT_DESCREVER },
+    { role: 'user', content: [{ type: 'image_url', image_url: { url } }] }];
+  return comTentativas(async () => {
+    const fluxo = await pedirAoModelo({ model: MODELO_DAS_IMAGENS, messages, stream: true,
+      stream_options: { include_usage: true } }, { signal: sinal });
+    const { texto, usage } = await lerFluxo(fluxo);
+    if (usage) servidor.consumo(usage, bytesDasImagens(messages), fluxo.pedidoDoCarteiro ?? null).catch(() => {});
+    return texto;
+  }, { sinal });
+}
+
+/** As imagens da conversa que ficaram de fora do pedido e ainda não têm descrição: cada uma descreve-se uma vez,
+ *  com a etapa «A ver as imagens da conversa: 1 de 2…» (imagens.js, descreverAsDeFora). */
+async function descreverImagens(conversa, deFora, caixa, sinal) {
+  await descreverAsDeFora(deFora, conversa.descricoes, { sinal,
+    descrever: (url) => descreverImagem(url, sinal),
+    etapa: (feitas, total) => mostrar(caixa, t('a_ver_imagens_da_conversa').replace('{feitas}', feitas)
+      .replace('{total}', total)) });
+  if (sinal.aborted) throw new RespostaParada();
 }
 
 /** O botão que descarrega um ficheiro feito na conversa. */
@@ -583,7 +632,11 @@ function instantaneo(conversa, { semAUltima = false } = {}) {
   const emMemoria = bytesDosAnexos(conversa);
   const mensagens = semAUltima ? conversa.mensagens.slice(0, -1) : conversa.mensagens;
   return { mensagens, nivelMaximo: !!conversa.nivelMaximo, pesquisaSemPerguntar: !!conversa.pesquisaSemPerguntar,
+    // As páginas já aceites nesta conversa (pesquisa.js, confirmacaoDaConversa; D6, 05/12/2026).
+    paginasAceites: conversa.paginasAceites || [],
     ficheiroSeguinte: conversa.ficheiroSeguinte || 0,
+    // As descrições das imagens que não cabem no pedido (V37): a resposta retomada não as pede outra vez.
+    descricoes: [...(conversa.descricoes || [])],
     originais: originaisParaGuardar(mensagens, (id) => emMemoria.get(id) || conversa.originais?.[id] || null) };
 }
 
@@ -701,18 +754,13 @@ async function juntarFicheiros(ficheiros) {
   $('aviso-anexos').textContent = '';
   for (const ficheiro of ficheiros) {
     if (eDocumento(ficheiro)) {
-      if (documentosPorEnviar.length >= LIMITES_DOS_ANEXOS.MAX_ATTACHMENTS) {
-        $('aviso-anexos').textContent = t('demasiados_ficheiros');
-        break;
-      }
+      // Sem número máximo de documentos, como no chat (04/12/2026: eram 5).
       documentosPorEnviar.push({ nome: ficheiro.name, mime: ficheiro.type || 'application/octet-stream',
         dados: new Uint8Array(await ficheiro.arrayBuffer()) });
       continue;
     }
-    if (porEnviar.length >= MAX_IMAGENS_POR_PEDIDO) {
-      $('aviso-anexos').textContent = t('demasiadas_imagens');
-      break;
-    }
+    // Sem número máximo de imagens (D7, 06/12/2026: eram 8 por mensagem): o pedido ao modelo leva as que cabem e diz-lhe
+    // quais ficaram de fora (imagens.js, paraOModelo).
     try {
       porEnviar.push(await prepararImagem(ficheiro));
     } catch (e) {
@@ -824,14 +872,15 @@ async function carregarPacotes(grupo) {
 }
 
 /** Lê os documentos da mensagem *m* da pessoa como o chat (anexos.js): o texto
- *  vai com ela e, se for grande, lê-se uma vez para as fichas. Devolve o
- *  erro a mostrar, ou null; com o «Parar» (*sinal*), RespostaParada. */
+ *  vai com ela e, se for grande, lê-se uma vez para as fichas. Devolve {erro}
+ *  (a mostrar), {semFichas: true} (as fichas falharam: o texto vai inteiro se
+ *  couber no pedido, ver enviar) ou {}; com o «Parar» (*sinal*), RespostaParada. */
 async function lerOsDocumentos(conversa, m, documentos, caixa, sinal) {
   mostrar(caixa, textoDosAnexos('a_ler', LINGUA));
   const lidos = await lerAnexos(documentos, { python: { ...python, carregar: carregarPacotes },
     novoId: ficheirosDaConversa(conversa).novoId });
   if (sinal.aborted) throw new RespostaParada();
-  if (lidos.erro) return lidos.erro;
+  if (lidos.erro) return { erro: lidos.erro };
   if (lidos.digitalizadas.length || lidos.imagens.length) {
     // As páginas só com imagem passam a texto já, todas, como no chat (30/10/2026, pdf.js) — e as imagens dentro
     // de um Word, PowerPoint ou Excel (02/11/2026).
@@ -851,7 +900,7 @@ async function lerOsDocumentos(conversa, m, documentos, caixa, sinal) {
   Object.assign(m, { anexos: lidos.anexos, contextoDosAnexos: lidos.contexto });
   const memoria = bytesDosAnexos(conversa);
   lidos.anexos.forEach((a, i) => memoria.set(a.id, documentos[i].dados));
-  if (lidos.contexto.length <= LIMITES_DOS_ANEXOS.LIMIAR_FICHAS_CHARS) return null;
+  if (lidos.contexto.length <= LIMITES_DOS_ANEXOS.LIMIAR_FICHAS_CHARS) return {};
   // Anexo grande: lê-se por inteiro UMA vez para uma ficha por anexo, e o
   // texto deixa de ir a cada mensagem seguinte (como no chat).
   await renovarSePreciso();
@@ -861,12 +910,10 @@ async function lerOsDocumentos(conversa, m, documentos, caixa, sinal) {
   if (sinal.aborted) throw new RespostaParada();
   if (fichas) {
     m.fichasDosAnexos = fichas;
-    return null;
+    return {};
   }
-  // Sem fichas, um texto deste tamanho já não vai inteiro: responder sem ele
-  // era responder sem o documento.
-  return lidos.contexto.length > LIMITES_DOS_ANEXOS.ANEXOS_SEM_FICHA_MAX_CHARS
-    ? textoDosAnexos('erro_por_ler', LINGUA) : null;
+  // Sem fichas, o texto vai inteiro se couber no pedido (D7, 05/12/2026: até 250 000 carateres).
+  return { semFichas: true };
 }
 
 async function enviar(texto, { maximo = false, imagens = [], documentos = [] } = {}) {
@@ -887,16 +934,34 @@ async function enviar(texto, { maximo = false, imagens = [], documentos = [] } =
     // Se o ecrã fechar já aqui, quem volta manda a mensagem outra vez (com os documentos).
     await espera.preparar({ texto, maximo, imagens,
       documentos: documentos.map((d) => ({ nome: d.nome, mime: d.mime, dados: b64(d.dados) })) });
-    if (documentos.length) {
-      const erro = await lerOsDocumentos(conversa, minha, documentos, caixa, sinal);
-      if (erro) return { erro };
-    }
+    const lidos = documentos.length ? await lerOsDocumentos(conversa, minha, documentos, caixa, sinal) : {};
+    if (lidos.erro) return { erro: lidos.erro };
     // As ações da app onde a janela está (30/11/2026): as de agora, que a app pode ter trocado.
-    const acoes = await lerAsAcoesDaApp();
+    const acoes = await lerAsAcoesDaApp(sinal);
     if (sinal.aborted) throw new RespostaParada();
-    // As imagens das últimas mensagens vão ao Flash; o pedido diz se vão. O
-    // texto dos documentos vai como no chat (comOsAnexos).
-    const { mensagens, bytesImagens } = paraOModelo(instrucoes(conversa, acoes), comOsAnexos(conversa.mensagens));
+    // O texto dos documentos vai como no chat (comOsAnexos): inteiro enquanto couber no pedido, com o sistema e
+    // todas as ferramentas que podem ir (D7, 05/12/2026).
+    const sistema = instrucoes(conversa, acoes);
+    const resto = pedidoAoModelo([{ role: 'system', content: sistema }], { comFicheiros: true, comFichas: true,
+      acoes: ferramentasDaJanela(acoes, LINGUA) });
+    const historico = comOsAnexos(conversa.mensagens,
+      { orcamento: orcamentoDoHistorico([resto.messages, resto.tools]) });
+    // As fichas falharam e o texto não cabe no pedido: responder sem ele era responder sem o documento (como no chat).
+    if (lidos.semFichas && historico.at(-1)?.semOTextoDosAnexos) {
+      return { erro: textoDosAnexos('erro_por_ler', LINGUA) };
+    }
+    // As imagens da conversa que cabem no pedido, como no chat (D7, 05/12/2026), vão ao Flash; o pedido diz se vão.
+    // As que não cabem descrevem-se uma vez, como no chat (V37, D7, 06/12/2026): a descrição fica na conversa (no
+    // aparelho, como o resto) e vai como texto nas respostas seguintes.
+    conversa.descricoes ||= new Map();
+    const comoVai = () => paraOModelo(sistema, historico,
+      { bytesPorPedido: HISTORICO.IMAGENS_BYTES_POR_PEDIDO, descricoes: conversa.descricoes });
+    let pedido = comoVai();
+    if (pedido.deFora.length) {
+      await descreverImagens(conversa, pedido.deFora, caixa, sinal);
+      pedido = comoVai();
+    }
+    const { mensagens, bytesImagens } = pedido;
     mostrar(caixa, bytesImagens ? t('a_ver_imagens') : nivel === NIVEL_MAXIMO ? t('a_pensar_maximo') : '…');
     return { mensagens, bytesImagens, acoes };
   } });
@@ -920,6 +985,9 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
   plataforma.avisarTrabalho?.(true);
   let bytesImagens = 0;
   const correr = async () => {
+    // O que as ações da app deram nesta resposta: a nota que fica com ela, só para o modelo (acoes.js, notaDasAcoes).
+    const feitas = [];
+    const comANota = () => (feitas.length ? { nota: notaDasAcoes(feitas, LINGUA) } : {});
     try {
       const preparado = await preparar(sinal);
       if (preparado.erro) {
@@ -931,8 +999,9 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
       espera.bytesImagens = bytesImagens;
       const acoes = preparado.acoes || [];
       await renovarSePreciso();
-      const resposta = await responder({
-        acoes: acoes.length ? acoesDaResposta(acoes, caixa, sinal) : null,
+      // A nota das ações é só para o modelo: se ele a copiar para a resposta, sai (acoes.js, semNotaDasAcoes).
+      const resposta = semNotaDasAcoes(await responder({
+        acoes: acoes.length ? acoesDaResposta(acoes, caixa, sinal, feitas) : null,
         mensagens: preparado.mensagens,
         nivel: nivelDa(conversa),
         pedir: espera.pedir,
@@ -953,45 +1022,48 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
           await renovarSePreciso();
           return servidor.pesquisar(nome, argumentos);
         },
-        aoEscrever: (parcial) => mostrar(caixa, parcial),
+        aoEscrever: (parcial) => mostrar(caixa, semNotaDasAcoes(parcial)),
         aoGastar: (usage, pedido) => servidor.consumo(usage, bytesImagens, pedido).catch(() => {}),
         ficheiros: ficheirosDaConversa(conversa),
         aoFicheiro: (ficheiro, dados) => {
           ficheiros.set(ficheiro.id, { ...ficheiro });
           guardarBytes(ficheiro, dados);
         },
-        anexos: anexosDaConversa(conversa, (etapa) => mostrar(caixa, etapa)),
+        anexos: anexosDaConversa(conversa, (etapa) => mostrar(caixa, etapa), preparado.mensagens),
         lingua: LINGUA,
         aoEtapa: (etapa) => mostrar(caixa, etapa),
         // Os formatos que a pessoa pediu e os ficheiros que a resposta já fez antes de o ecrã fechar: a entrega.
         pedidoDaPessoa: conversa.mensagens.findLast((m) => m.papel === 'eu')?.texto || '',
         jaEntregues: [...ficheiros.values()],
-      });
+      }));
       mostrar(caixa, resposta);
       const feitos = [...ficheiros.values()];
       if (feitos.length) caixa.append(el('div', { classe: 'ficheiros' }, ...feitos.map(botaoDoFicheiro)));
-      conversa.mensagens.push({ papel: 'recato', texto: resposta, ...(feitos.length ? { ficheiros: feitos } : {}) });
+      conversa.mensagens.push({ papel: 'recato', texto: resposta, ...(feitos.length ? { ficheiros: feitos } : {}),
+        ...comANota() });
     } catch (e) {
       if (e instanceof RespostaParada || sinal.aborted) {
         // Parada no «Parar», como no chat do Recato: fica o que já tinha
         // escrito, e os ficheiros que já fez, com a nota; a pergunta também.
-        const parcial = (e?.texto || '').trim();
+        const parcial = semNotaDasAcoes(e?.texto || '').trim();
         const parada = parcial ? `${parcial}\n\n${t('interrompida')}` : t('interrompida');
         mostrar(caixa, parada);
         const feitos = [...ficheiros.values()];
         if (feitos.length) caixa.append(el('div', { classe: 'ficheiros' }, ...feitos.map(botaoDoFicheiro)));
-        conversa.mensagens.push({ papel: 'recato', texto: parada, ...(feitos.length ? { ficheiros: feitos } : {}) });
+        conversa.mensagens.push({ papel: 'recato', texto: parada, ...(feitos.length ? { ficheiros: feitos } : {}),
+          ...comANota() });
       } else if (e instanceof RespostaSemSaldo) {
         // Cortada a meio pelo saldo (14/11/2026), como no chat do Recato: fica o que já tinha escrito, e os ficheiros
         // que já fez, com a nota de porquê — o saldo acabou, ou o que resta está reservado por outras respostas em
         // curso (pede-se «continua» quando acabarem). A pergunta também fica.
-        const parcial = (e.texto || '').trim();
-        const nota = t(e.motivo === 'saldo_em_uso' ? 'saldo_em_uso_a_meio' : 'sem_saldo_a_meio');
+        const parcial = semNotaDasAcoes(e.texto || '').trim();
+        const nota = e.motivo === 'saldo_em_uso' ? t('saldo_em_uso_a_meio') : await textoSemSaldo({ aMeio: true });
         const cortada = parcial ? `${parcial}\n\n${nota}` : nota;
         mostrar(caixa, cortada);
         const feitos = [...ficheiros.values()];
         if (feitos.length) caixa.append(el('div', { classe: 'ficheiros' }, ...feitos.map(botaoDoFicheiro)));
-        conversa.mensagens.push({ papel: 'recato', texto: cortada, ...(feitos.length ? { ficheiros: feitos } : {}) });
+        conversa.mensagens.push({ papel: 'recato', texto: cortada, ...(feitos.length ? { ficheiros: feitos } : {}),
+          ...comANota() });
       } else {
         conversa.mensagens.pop();
         // Em ciclo (pesquisa.js, RespostaEmCiclo), o carteiro também para: cortar a leitura não chega, ele
@@ -999,7 +1071,8 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
         if (e?.codigo === 'ciclo') esperaAtual?.parar();
         avisos.seFalhar('responder', e);
         // Sem recurso: se o Flash (ou o GLM-5.3) falha, a resposta falha.
-        caixa.textContent = String(e?.status) === '402' ? t('sem_saldo') : t(bytesImagens ? 'erro_imagens' : 'erro');
+        caixa.textContent = String(e?.status) === '402' ? await textoSemSaldo()
+          : t(bytesImagens ? 'erro_imagens' : 'erro');
       }
     } finally {
       aResponder = false;
@@ -1021,7 +1094,8 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
  *  mostra a conversa dela e lê do servidor a ronda que estava a chegar, ou
  *  manda outra vez a mensagem que nem chegou a sair. */
 async function retomar(registo) {
-  const conversa = { ...registo.conversa, mensagens: [...registo.conversa.mensagens] };
+  const conversa = { ...registo.conversa, mensagens: [...registo.conversa.mensagens],
+    descricoes: new Map(registo.conversa.descricoes || []) };
   mostrarConversa(conversa);
   if (registo.fase === 'preparar') {
     await esperas.apagar(registo.id).catch(() => {});
@@ -1034,8 +1108,8 @@ async function retomar(registo) {
   const caixa = mensagem('recato', '…');
   const espera = criarEspera(conversa, { id: registo.id, ficheiros, retomar: registo.ronda });
   await correrResposta(conversa, caixa, { ficheiros, espera, trincada: true,
-    preparar: async () => ({ mensagens: registo.ronda.mensagens, bytesImagens: registo.bytesImagens || 0,
-      acoes: await lerAsAcoesDaApp() }) });
+    preparar: async (sinal) => ({ mensagens: registo.ronda.mensagens, bytesImagens: registo.bytesImagens || 0,
+      acoes: await lerAsAcoesDaApp(sinal) }) });
 }
 
 /** As respostas que ficaram à espera neste aparelho (o ecrã fechou a meio): uma de cada vez. Se outro separador está
@@ -1096,8 +1170,8 @@ function prepararAJanela() {
   $('funciona-com').hidden = false;
 }
 
-/** A janela não abre aqui (*motivo*, um texto: 'sem_sessao', 'nao_autorizada' ou 'indisponivel'): diz porquê e não
- *  vai à caixa-forte. A caixa de escrita fica desligada (só se liga quando a caixa-forte está verificada). */
+/** A janela não abre aqui (*motivo*, um texto: 'sem_sessao', 'nao_autorizada', 'sem_saldo' ou 'limite_do_mes'): diz
+ *  porquê e não vai à caixa-forte. A caixa de escrita fica desligada (só se liga quando a caixa-forte está verificada). */
 function pararAJanela(motivo) {
   document.documentElement.classList.add('janela-parada');
   estado(t(motivo), 'erro');
@@ -1121,8 +1195,24 @@ function aplicarAspeto(aspeto) {
   }
 }
 
+/** O texto de quando o saldo não deixou responder: um 402, ou a resposta cortada a meio (*aMeio*). Na janela diz-se
+ *  porquê (03/12/2026, o Pedro: «deve avisar que a conta não tem saldo»), e o aspeto sabe-o: quem paga a chave chegou
+ *  ao limite do mês que o titular lhe pôs, ou a conta não tem saldo — que é o que fica se o aspeto não responder. */
+async function textoSemSaldo({ aMeio = false } = {}) {
+  let motivo = null;
+  if (NA_JANELA) {
+    try {
+      ({ motivo } = await servidor.aspeto());
+    } catch {
+      motivo = null;
+    }
+  }
+  return t(chaveDoSemSaldo(motivo, { aMeio }));
+}
+
 /** O aspeto da empresa e se a janela pode abrir aqui: o site onde está tem de ser um dos que a chave autoriza, e a
- *  conta tem de ter saldo (o único limite da janela). Senão diz porquê, sem ir à caixa-forte. */
+ *  conta tem de ter saldo (o único limite da janela, com o limite do mês de quem paga a chave, se o titular lho pôs).
+ *  Senão diz porquê, sem ir à caixa-forte. */
 async function aJanelaPodeAbrir() {
   let aspeto;
   try {
@@ -1137,7 +1227,7 @@ async function aJanelaPodeAbrir() {
     return false;
   }
   if (!aspeto.disponivel) {
-    pararAJanela('indisponivel');
+    pararAJanela(chaveDoSemSaldo(aspeto.motivo));
     return false;
   }
   return true;
@@ -1184,6 +1274,7 @@ async function arrancar() {
     wasmURL: './privatemode.wasm',
     expectedWasmHash: WASM_SHA256,
     enableWasmLogging: false,
+    openAIOptions: { timeout: SEM_PRAZO_MS },
     onSecretUpdate: (segredo) => {
       ultimoSegredo = segredo;
     },

@@ -6,9 +6,11 @@
 // testes (privada/testes/anexos.test.mjs).
 //
 // Como no chat:
-// - o texto dos anexos vai com a mensagem (o bloco «ANEXOS DO UTILIZADOR»);
-//   nas 3 mensagens com anexos mais recentes vai inteiro, nas outras ficam os
-//   nomes (_get_conversation_history);
+// - o texto dos anexos vai com a mensagem (o bloco «ANEXOS DO UTILIZADOR»),
+//   inteiro enquanto couber no pedido, contado como no chat (D7, 05/12/2026:
+//   ia só nas 3 mensagens com anexos mais recentes); nas que já não cabem
+//   ficam os nomes e os ids, e o texto procura-se com procurar_nos_anexos
+//   (_fs_historico);
 // - um anexo grande (mais de 20 000 carateres) lê-se UMA vez para uma ficha
 //   por anexo, e daí em diante vai a ficha; o pormenor procura-se no texto
 //   completo com procurar_nos_anexos;
@@ -20,8 +22,9 @@
 //   imagens dentro de um Word, PowerPoint ou Excel também (02/11/2026).
 //
 // O que só o ecrã tem: os bytes dos anexos ficam em memória enquanto ele está
-// aberto e, os que couberem, guardados (cifrados) com a conversa; sem eles o
-// modelo sabe que o original já não está para ler nem editar.
+// aberto e guardados (cifrados) com uma resposta à espera, todos os que o
+// espaço do aparelho deixar (D7, 05/12/2026: era só 1 MB); sem eles o modelo
+// sabe que o original já não está para ler nem editar.
 import { avisos } from './falhas.js';
 import DADOS from './ficheiros.json' with { type: 'json' };
 
@@ -32,15 +35,26 @@ export const FERRAMENTAS_DOS_DOCUMENTOS = DADOS.ficheiros.ferramentas
 /** procurar_nos_anexos e a regra que vai com ela (ferramenta_anexos.py). */
 export const FERRAMENTA_PROCURAR = DADOS.anexos.procurar;
 export const REGRA_DAS_FICHAS = DADOS.anexos.regra;
-/** Os limites do chat: anexos por mensagem, o tamanho a partir do qual se
- *  fazem fichas e o máximo que vai inteiro sem elas. */
+/** O tamanho a partir do qual o chat faz fichas (o número de anexos por
+ *  mensagem não tem máximo desde 04/12/2026, e o texto sem ficha vai inteiro
+ *  enquanto couber no pedido desde 05/12/2026: comOsAnexos). */
 export const LIMITES_DOS_ANEXOS = DADOS.anexos.limites;
-/** O que dos originais se guarda com uma resposta à espera (em base64,
- *  espera.js): os mais recentes até aqui; os outros ficam só enquanto o ecrã
- *  está aberto. Até 19/11/2026 iam também com a conversa guardada. */
-export const MAX_ORIGINAIS_GUARDADOS = 1024 * 1024;
 /** O teto de saída de uma leitura das fichas (o de uma resposta do chat). */
 export const MAX_TOKENS_DAS_FICHAS = DADOS.limites.MAX_TOKENS_CHAT;
+/** O que cabe num pedido, contado como no chat (D7, 05/12/2026; ficheiros.json, «historico»): o contexto dos
+ *  modelos da caixa-forte, a folga do formato, o pior caso de carateres por token, o que conta cada imagem e as
+ *  imagens da conversa que vão num pedido, juntas, em base64. */
+export const HISTORICO = DADOS.historico;
+
+/** Os tokens de *entradas* (mensagens ou partes de um pedido) e de *imagens*, por cima, como o chat os conta
+ *  (_tokens_do_historico): o histórico pode ficar aquém do que cabia, mas nunca além. */
+export const tokensDoHistorico = (entradas, imagens = 0) => Math.ceil(
+  JSON.stringify(entradas).length / HISTORICO.CARATERES_POR_TOKEN_NO_PIOR) + imagens * HISTORICO.TOKENS_POR_IMAGEM;
+
+/** Os tokens que o histórico pode levar num pedido, como no chat (_orcamento_do_historico): o contexto dos modelos
+ *  da caixa-forte menos o teto de saída, a folga do formato e o *resto* do pedido (o sistema e as ferramentas). */
+export const orcamentoDoHistorico = (resto) => HISTORICO.CONTEXTO - MAX_TOKENS_DAS_FICHAS
+  - HISTORICO.FOLGA_DA_ENTRADA - tokensDoHistorico(resto);
 /** Como o chat desenha as páginas digitalizadas e quantas lê ao mesmo tempo (paginas.js, lerAsPaginas). */
 export const LIMITES_DAS_PAGINAS = DADOS.paginas;
 
@@ -60,9 +74,10 @@ export function textoDosAnexos(chave, lingua = 'pt', valores = {}) {
   return TEXTOS[chave][lingua === 'en' ? 1 : 0].replace(/%\((\w+)\)s/g, (_m, nome) => String(valores[nome] ?? ''));
 }
 
-/** O que o modelo lê quando o original de um anexo já não está no ecrã. */
-export const ORIGINAL_EM_FALTA = 'o original deste ficheiro já não está guardado nesta conversa (era grande de '
-  + 'mais para ficar com ela): pede ao utilizador que o junte outra vez';
+/** O que o modelo lê quando o original de um anexo já não está no ecrã (o aparelho não teve espaço para o guardar
+ *  com a resposta à espera, ou é de antes disso). */
+export const ORIGINAL_EM_FALTA = 'o original deste ficheiro já não está guardado nesta conversa: pede ao '
+  + 'utilizador que o junte outra vez';
 
 /** Se um ficheiro escolhido vai como documento (e não como imagem). */
 export const eDocumento = (ficheiro) => !String(ficheiro?.type || '').toLowerCase().startsWith('image/');
@@ -134,7 +149,8 @@ export async function lerAsPaginas(lidos, documentos, { python, desenhar, chamar
       respostas[pedido.chave] = await chamar(pedido);
     } catch (e) {
       if (String(e?.status) === '402' || e?.name === 'AbortError' || e?.codigo === 'parada') throw e;
-      respostas[pedido.chave] = { erro: e?.status ? `HTTP ${e.status}` : String(e?.message || e).slice(0, 500),
+      // O erro vai inteiro (D7, 06/12/2026: eram os primeiros 500 carateres).
+      respostas[pedido.chave] = { erro: e?.status ? `HTTP ${e.status}` : String(e?.message || e),
         ...(e?.emBaixo ? { emBaixo: true } : {}) };
     }
     feitas = Math.min(total, feitas + pedido.paginas.length);
@@ -161,39 +177,70 @@ export async function lerAsPaginas(lidos, documentos, { python, desenhar, chamar
 
 /**
  * As mensagens da conversa com o texto dos anexos no fim das da pessoa, como
- * o chat as manda ao modelo (_get_conversation_history): a ficha, se a houver
- * (é pequena e vai sempre); senão o texto inteiro nas 3 mais recentes, até
- * ANEXOS_SEM_FICHA_MAX_CHARS; nas outras, uma nota com os nomes.
+ * o chat as manda ao modelo (_fs_historico): a ficha, se a houver (vai
+ * sempre); senão o texto inteiro enquanto couber no *orcamento* (os tokens que
+ * o histórico pode levar no pedido: orcamentoDoHistorico), das mensagens mais
+ * recentes para as mais antigas (D7, 05/12/2026: ia só nas 3 mais recentes, e
+ * até 250 000 carateres). A que já não cabe com ele vai com a nota do chat,
+ * com os nomes e os ids dos ficheiros (notaSemOTexto), e fica marcada com
+ * `semOTextoDosAnexos`: o texto dela procura-se com procurar_nos_anexos
+ * (textoParaProcurar).
  */
-export function comOsAnexos(mensagens) {
+export function comOsAnexos(mensagens, { orcamento = Infinity } = {}) {
   const saida = [...mensagens];
-  let incluidos = 0;
+  let resto = orcamento;
   for (let i = mensagens.length - 1; i >= 0; i -= 1) {
     const m = mensagens[i];
-    if (m.papel !== 'eu' || !(m.fichasDosAnexos || m.contextoDosAnexos)) continue;
+    const daPessoa = m.papel === 'eu';
+    // O que a mensagem gasta, como vai ao modelo (imagens.js, paraOModelo: a nota das ações vai com a resposta).
+    const custo = (texto) => tokensDoHistorico([{ role: daPessoa ? 'user' : 'assistant',
+      content: daPessoa ? texto : `${texto}${m.nota || ''}` }], m.imagens?.length || 0);
     let texto = m.texto || '';
+    if (!daPessoa || !(m.fichasDosAnexos || m.contextoDosAnexos)) {
+      resto -= custo(texto);
+      continue;
+    }
+    let semOTexto = false;
     if (m.fichasDosAnexos) {
       texto += `\n\n${m.fichasDosAnexos}`;
-    } else if (incluidos < 3 && m.contextoDosAnexos.length <= LIMITES_DOS_ANEXOS.ANEXOS_SEM_FICHA_MAX_CHARS) {
+    } else if (custo(texto + m.contextoDosAnexos) <= resto) {
       texto += m.contextoDosAnexos;
-      incluidos += 1;
     } else {
-      const nomes = (m.anexos || []).map((a) => a.nome).join(', ');
-      texto += `\n\n[Esta mensagem tinha anexos${nomes ? ` (${nomes})` : ''}; conteúdo omitido por brevidade.]`;
+      texto += notaSemOTexto(m.anexos);
+      semOTexto = true;
     }
-    saida[i] = { ...m, texto };
+    resto -= custo(texto);
+    saida[i] = { ...m, texto, ...(semOTexto ? { semOTextoDosAnexos: true } : {}) };
   }
   return saida;
 }
 
-/** Se a conversa tem anexos com ficha (a procura no texto deles entra). */
+/** A nota de uma mensagem cujo texto dos anexos já não cabe no pedido, a do chat (_fs_historico): os nomes e os ids
+ *  dos ficheiros, pela ordem de envio — as ferramentas pedem os anexos pelo id. */
+export function notaSemOTexto(anexos = []) {
+  const nomes = [...anexos].sort((a, b) => a.id - b.id).map((a) => `${a.nome} → id ${a.id}`).join(', ');
+  return `\n\n[Esta mensagem tinha anexos${nomes ? ` (${nomes})` : ''}; o texto deles não cabe neste pedido: `
+    + 'procura nele com procurar_nos_anexos.]';
+}
+
+/** Se a conversa tem anexos com ficha (a regra da procura no texto deles entra nas instruções). */
 export const temFichas = (mensagens) => mensagens.some((m) => m.papel === 'eu' && m.fichasDosAnexos);
 
-/** O texto completo dos anexos com ficha, de onde procurar_nos_anexos lê: o
- *  das últimas MAX_ATTACHMENTS mensagens com ficha, por ordem. */
-export const textoDosAnexosComFicha = (mensagens) => mensagens
-  .filter((m) => m.papel === 'eu' && m.fichasDosAnexos && m.contextoDosAnexos)
-  .slice(-LIMITES_DOS_ANEXOS.MAX_ATTACHMENTS).map((m) => m.contextoDosAnexos).join('\n\n');
+/**
+ * O texto completo dos anexos que não vai no pedido (*pedido*: as mensagens
+ * dele), de onde procurar_nos_anexos lê, como no chat: o de todas as mensagens
+ * com ficha (até 04/12/2026, só das últimas 5) e o das que já não couberam com
+ * ele (comOsAnexos; D7, 05/12/2026), por ordem. Vê-se no próprio pedido, para
+ * servir também a uma resposta que continua de um pedido guardado (espera.js).
+ */
+export function textoParaProcurar(mensagens, pedido = []) {
+  const noPedido = pedido.map((m) => (Array.isArray(m.content)
+    ? m.content.map((bloco) => bloco?.text || '').join('\n') : String(m.content || ''))).join('\n');
+  return mensagens
+    .filter((m) => m.papel === 'eu' && m.contextoDosAnexos
+      && (m.fichasDosAnexos || !noPedido.includes(m.contextoDosAnexos)))
+    .map((m) => m.contextoDosAnexos).join('\n\n');
+}
 
 /** Os ficheiros da conversa que o modelo pode ler e editar (_anexo_do_utilizador:
  *  os anexos da pessoa e os ficheiros feitos na conversa): [{id, nome, mime}]. */
@@ -261,35 +308,41 @@ export async function fazerFichas(contexto, pergunta, { python, chamar, etapa, l
       respostas.push({ texto: await chamar(r.pausa.messages) });
     } catch (e) {
       if (String(e?.status) === '402' || e?.name === 'AbortError') throw e;
-      respostas.push({ erro: String(e?.message || e).slice(0, 500) });
+      // O erro vai inteiro (D7, 06/12/2026: eram os primeiros 500 carateres).
+      respostas.push({ erro: String(e?.message || e) });
     }
   }
 }
 
 /**
- * Os originais a guardar com uma resposta à espera ({id: base64}): os mais
- * recentes até *maximo*; os outros só ficam em memória. *bytes(id)*: os bytes
- * de um anexo (Uint8Array), ou o base64 de quando já estava guardado, ou null.
+ * Os originais a guardar com uma resposta à espera ({id: base64}): todos (D7,
+ * 05/12/2026: eram os mais recentes até 1 MB). O limite é o espaço que o
+ * browser ou o telemóvel dão: se não couberem, a espera guarda-se sem eles
+ * (espera.js, guardar). *bytes(id)*: os bytes de um anexo (Uint8Array),
+ * ou o base64 de quando já estava guardado, ou null.
  */
-export function originaisParaGuardar(mensagens, bytes, maximo = MAX_ORIGINAIS_GUARDADOS) {
+export function originaisParaGuardar(mensagens, bytes) {
   const guardados = {};
-  let total = 0;
-  const ids = mensagens.flatMap((m) => (m.papel === 'eu' ? (m.anexos || []).map((a) => a.id) : [])).reverse();
-  for (const id of ids) {
-    const dados = bytes(id);
-    if (!dados) continue;
-    const tamanho = typeof dados === 'string' ? dados.length : Math.ceil(dados.length / 3) * 4;
-    if (total + tamanho > maximo) continue;
-    guardados[id] = typeof dados === 'string' ? dados : paraBase64(dados);
-    total += tamanho;
+  for (const m of mensagens) {
+    if (m.papel !== 'eu') continue;
+    for (const { id } of m.anexos || []) {
+      const dados = bytes(id);
+      if (dados) guardados[id] = typeof dados === 'string' ? dados : paraBase64(dados);
+    }
   }
   return guardados;
 }
 
+/** O base64 de cada original, feito uma vez: a espera grava-se em cada ronda, e os originais são os mesmos. */
+const emBase64 = new WeakMap();
+
 function paraBase64(dados) {
+  if (emBase64.has(dados)) return emBase64.get(dados);
   let texto = '';
   for (let i = 0; i < dados.length; i += 0x8000) texto += String.fromCharCode(...dados.subarray(i, i + 0x8000));
-  return btoa(texto);
+  const feito = btoa(texto);
+  emBase64.set(dados, feito);
+  return feito;
 }
 
 /** Os bytes de um original guardado em base64. */

@@ -22,6 +22,9 @@
 // append_to_file, read_document e edit_document, como no
 // chat, e procurar_nos_anexos quando a conversa tem anexos com ficha
 // (anexos.js).
+import {
+  anunciaMudanca, avisoDasAcoes, ordemDasAcoes, PEDE_MUDANCA, RONDAS_DA_REPARACAO_DAS_ACOES,
+} from './acoes.js';
 import { COM_OS_DOCUMENTOS, FERRAMENTA_PROCURAR, ficheiroEditado, MAX_TOKENS_DAS_FICHAS } from './anexos.js';
 import {
   aConfirmarOFicheiro, avisoDaEntrega, ENTREGAM, FAZEM_FICHEIROS, FERRAMENTAS_DE_FICHEIROS, ficheiroPedido,
@@ -40,9 +43,12 @@ export const REGRAS_DA_DATA = DADOS.regras_da_data;
  *  ficheiros.json já traz para as fichas): sem ele, uma resposta que não
  *  acaba ia até ao limite do modelo. */
 export const MAX_TOKENS = MAX_TOKENS_DAS_FICHAS;
-/** Rondas de ferramentas por resposta, como no chat com pesquisa
- *  (_MAX_WEB_TOOL_ITERATIONS); depois delas o modelo tem de responder. */
-export const MAX_RONDAS = 6;
+/** Sem prazo nos modelos (03/12/2026, regra do Pedro: «Em todo este projeto não quero limites, quero apenas a
+ *  proteção do silêncio»): a biblioteca da OpenAI, por baixo da da cifra, desistia de um pedido ao fim de 10 min
+ *  contados do envio até chegar a resposta (um total). Fica o maior tempo que o relógio aceita (≈24,8 dias; mais do
+ *  que isto, ele dispara logo); a proteção é a da rede (sem nada do servidor, ela desiste). O ecrã e o editor
+ *  (caixa_forte.js) usam este. */
+export const SEM_PRAZO_MS = 2_147_483_647;
 /** O que o modelo lê quando a pessoa não deixa sair uma pesquisa. */
 export const PESQUISA_RECUSADA = 'O utilizador não autorizou esta pesquisa, por isso não foi feita. '
   + 'Não a voltes a pedir: responde com o que sabes e diz que não pesquisaste.';
@@ -232,7 +238,10 @@ export async function falhaDoFluxo(erro, fluxo, { corte = null, texto = () => ''
 export const ESPERAS_S = [2, 5, 10, 30, 60];
 /** Uma falha sem estado HTTP, com rede: pode ser do ecrã e não passar, por isso só estas vezes. */
 export const TENTATIVAS_SEM_ESTADO = 3;
-/** Ao fim de tanto tempo à espera (s) a resposta falha: meia hora sem rede ou com o servidor em baixo. */
+/** Ao fim de tanto tempo à espera (s) a resposta falha: meia hora sem rede ou com o servidor em baixo — o silêncio do
+ *  outro lado. A vez do saldo (eSaldoEmUso) não conta (03/12/2026, regra do Pedro: «Em todo este projeto não quero
+ *  limites, quero apenas a proteção do silêncio»): aí o servidor responde, e diz para esperar que outra resposta em
+ *  curso acabe; espera-se o que for preciso, e o «Parar» acaba a espera quando a pessoa quiser. */
 export const PRAZO_DAS_TENTATIVAS_S = 30 * 60;
 
 /** Se vale a pena pedir outra vez depois de *erro* (a *tentativa*-ésima falha, de 0): o servidor ou o fornecedor
@@ -272,11 +281,12 @@ export function esperarComSinal(ms, sinal = null) {
 
 /**
  * *fazer()* até dar, enquanto as falhas passarem (tentarOutraVez) e dentro do
- * PRAZO_DAS_TENTATIVAS_S. Com o *sinal* parado, acaba em RespostaParada com
- * *texto()* (o que já se tinha escrito).
+ * PRAZO_DAS_TENTATIVAS_S (as esperas pela vez do saldo não contam). Com o *sinal*
+ * parado, acaba em RespostaParada com *texto()* (o que já se tinha escrito).
  *
  * - *esperar(ms, sinal)*: a espera entre tentativas (nos testes, sem relógio);
- * - *semRede()*: se o aparelho está sem rede (no browser, `navigator.onLine`);
+ * - *semRede(erro)*: se o aparelho está sem rede (no browser, `navigator.onLine`). Recebe a falha (06/12/2026): o
+ *   editor vê-o pelo código dela e pelo computador que acordou (vscode-recato, sono.js);
  * - *aoFalhar(tentativa, erro)*: antes de cada espera, para o ecrã dizer que volta a tentar — e porquê: com o saldo
  *   reservado por outras respostas (eSaldoEmUso) não é a rede.
  */
@@ -291,8 +301,9 @@ export async function comTentativas(fazer, { sinal = null, esperar = esperarComS
     } catch (e) {
       if (sinal?.aborted || e instanceof RespostaParada) throw new RespostaParada(texto());
       const espera = ESPERAS_S[Math.min(tentativa, ESPERAS_S.length - 1)];
-      if (!tentarOutraVez(e, tentativa, semRede()) || esperado + espera > PRAZO_DAS_TENTATIVAS_S) throw e;
-      esperado += espera;
+      const conta = !eSaldoEmUso(e);
+      if (!tentarOutraVez(e, tentativa, semRede(e)) || (conta && esperado + espera > PRAZO_DAS_TENTATIVAS_S)) throw e;
+      if (conta) esperado += espera;
       aoFalhar?.(tentativa + 1, e);
       try {
         await esperar(espera * 1000, sinal);
@@ -330,7 +341,7 @@ export function blocoDaData(agora = new Date(), fuso = Intl.DateTimeFormat().res
  *  ronda de reparação da entrega, ficheiros.js). *acoes*: as ferramentas das ações da app onde a janela está
  *  (acoes.js, 30/11/2026). Com o teto de saída do chat e os nomes das ferramentas do pedido (comNomesDoModelo). */
 export function pedidoAoModelo(mensagens, { nivel = NIVEL_NORMAL, ultima = false, comFicheiros = false,
-  comFichas = false, soFicheiros = false, acoes = [] } = {}) {
+  comFichas = false, soFicheiros = false, soAcoes = false, acoes = [] } = {}) {
   const imagens = levaImagens(mensagens);
   const pedido = {
     model: imagens ? MODELO_DAS_IMAGENS : MODELO,
@@ -341,7 +352,8 @@ export function pedidoAoModelo(mensagens, { nivel = NIVEL_NORMAL, ultima = false
     messages: mensagens,
   };
   if (!ultima) {
-    pedido.tools = soFicheiros ? [...FERRAMENTAS_DE_FICHEIROS] : [...FERRAMENTAS,
+    // Nas rondas de reparação, só as ferramentas do que se está a reparar: os ficheiros ou as ações da app.
+    pedido.tools = soFicheiros ? [...FERRAMENTAS_DE_FICHEIROS] : soAcoes ? [...acoes] : [...FERRAMENTAS,
       ...(comFicheiros ? FERRAMENTAS_DE_FICHEIROS : []), ...(comFichas ? [FERRAMENTA_PROCURAR] : []), ...acoes];
   }
   return comNomesDoModelo(pedido);
@@ -435,18 +447,24 @@ export function pedidoDaPesquisa(nome, argumentos) {
  * a conversa fica com `pesquisaSemPerguntar` e as pesquisas seguintes dela já
  * não perguntam — *semPerguntar(pedido)* deixa à vista o que se pesquisou.
  * Numa conversa nova volta a perguntar; *aoMudar()* guarda a escolha.
+ *
+ * Uma página já aceite nesta conversa (o mesmo endereço) não volta a
+ * perguntar (05/12/2026, decisão do Pedro na página «Sem limites», D6 = A):
+ * o modelo lê uma página longa aos bocados, pedindo-a outra vez com `desde`,
+ * e antes a pessoa tinha de dizer «sim» a cada bocado. Fica a linha do que
+ * se abriu, como nas pesquisas sem perguntar; não sai nada de novo.
  */
 export function confirmacaoDaConversa(conversa, { perguntar, semPerguntar, aoMudar }) {
+  const jaAceite = (pedido) => pedido.tipo === 'pagina' && (conversa.paginasAceites || []).includes(pedido.endereco);
   return async (pedido) => {
-    if (conversa.pesquisaSemPerguntar) {
+    if (conversa.pesquisaSemPerguntar || jaAceite(pedido)) {
       semPerguntar?.(pedido);
       return true;
     }
     const { sim, sempre } = await perguntar(pedido);
-    if (sim && sempre) {
-      conversa.pesquisaSemPerguntar = true;
-      aoMudar?.();
-    }
+    if (sim && sempre) conversa.pesquisaSemPerguntar = true;
+    if (sim && pedido.tipo === 'pagina') conversa.paginasAceites = [...(conversa.paginasAceites || []), pedido.endereco];
+    if (sim && (sempre || pedido.tipo === 'pagina')) aoMudar?.();
     return sim;
   };
 }
@@ -496,15 +514,22 @@ async function resultadoDe(chamada, { confirmar, pesquisar }) {
  *   di-lo pela rota do pedido): cortado pelo saldo, a resposta acaba em RespostaSemSaldo, com o texto que já
  *   tinha, e não se volta a pedir (falhaDoFluxo);
  * - *acoes*: as ações da app onde a janela está (acoes.js, 30/11/2026), {ferramentas, executar(nome, argumentos) →
- *   o texto do resultado}: quem as executa (a janela) pede o «sim» da pessoa às que mudam dados.
+ *   o texto do resultado, mudam: os nomes das que mudam dados}: quem as executa (a janela) pede o «sim» da pessoa
+ *   às que mudam dados.
  *
  * Uma resposta que anuncia um ficheiro que não fez (ou sem o formato pedido) tem uma ronda de reparação, como no
- * chat (ficheiros.js); se nem assim, acaba com o texto que o anunciava e o aviso.
+ * chat (ficheiros.js); se nem assim, acaba com o texto que o anunciava e o aviso. O mesmo com uma mudança na app
+ * que a pessoa pediu e que a resposta diz feita sem nenhuma ação a ter feito (acoes.js, 01/12/2026).
  */
 export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar, aoEscrever, aoGastar, ficheiros,
   aoFicheiro, anexos, lingua, aoEtapa, sinal = null, esperar, semRede, aoSemRede, pedidoDaPessoa = '',
   jaEntregues = [], corte = null, acoes = null }) {
   const nomesDasAcoes = new Set((acoes?.ferramentas || []).map((f) => f.function.name));
+  // As ações que mudam dados, se alguma correu nesta resposta (feita, recusada ou falhada: tentou-se), e a ronda de
+  // reparação de uma mudança anunciada sem ação (acoes.js, anunciaMudanca).
+  const mudam = acoes?.mudam instanceof Set ? acoes.mudam : new Set();
+  let tentouMudar = false;
+  let reparacaoDasAcoes = null;
   const conversa = [...mensagens];
   // Os ficheiros desta resposta: o append_to_file só vale para eles.
   const feitos = [];
@@ -535,9 +560,13 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
   const tentativas = { sinal, esperar, semRede, aoFalhar: aoSemRede, texto: () => escrito };
   for (let ronda = 0; ; ronda += 1) {
     if (sinal?.aborted) throw new RespostaParada(escrito);
-    const ultima = reparacao ? ronda >= reparacao.ate : ronda >= MAX_RONDAS;
+    // Sem máximo de rondas (D7, 05/12/2026; o chat também já não o tem: eram 6): o modelo usa as ferramentas que
+    // precisar, e só as rondas de reparação acabam numa sem ferramentas.
+    const ultima = reparacao ? ronda >= reparacao.ate
+      : Boolean(reparacaoDasAcoes) && ronda >= reparacaoDasAcoes.ate;
     const pedido = pedidoAoModelo(conversa, { nivel, ultima, comFicheiros: !!ficheiros,
-      comFichas: !!anexos?.comFichas, soFicheiros: !!reparacao, acoes: acoes?.ferramentas || [] });
+      comFichas: !!anexos?.comFichas, soFicheiros: !!reparacao, soAcoes: !!reparacaoDasAcoes,
+      acoes: acoes?.ferramentas || [] });
     const { fluxo, texto, chamadas, usage } = await comTentativas(async () => {
       const resposta = await pedir(pedido, sinal);
       let lido;
@@ -555,6 +584,13 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
     // consumo dito: não se diz duas vezes (espera.js).
     if (usage && !fluxo?.gastoContado) aoGastar?.(usage, fluxo?.pedidoDoCarteiro ?? null);
     if (!chamadas.length || ultima) {
+      if (reparacaoDasAcoes) {
+        if (tentouMudar || !anunciaMudanca(texto)) return texto;
+        // Nem a reparação a fez: a resposta fica com o aviso, para a pessoa não contar com o que não se fez.
+        const comAviso = `${texto.trimEnd()}\n\n${avisoDasAcoes(lingua)}`;
+        aEscrever(comAviso);
+        return comAviso;
+      }
       if (reparacao) {
         const depois = entregues.size ? await entrega(texto) : null;
         if (entregues.size && !depois?.em_falta?.length) return texto;
@@ -563,6 +599,15 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
           + avisoDaEntrega(entregues.size > 0, lingua);
         aEscrever(comAviso);
         return comAviso;
+      }
+      // Uma mudança pedida e dada como feita sem nenhuma ação que muda dados: UMA ronda de reparação, só com as ações
+      // da app (a que mudar pede o «sim», como sempre).
+      if (mudam.size && !tentouMudar && PEDE_MUDANCA.test(pedidoDaPessoa) && anunciaMudanca(texto)) {
+        if (sinal?.aborted) throw new RespostaParada(escrito);
+        reparacaoDasAcoes = { ate: ronda + RONDAS_DA_REPARACAO_DAS_ACOES };
+        if (texto.trim()) conversa.push({ role: 'assistant', content: texto });
+        conversa.push({ role: 'system', content: ordemDasAcoes(lingua) });
+        continue;
       }
       // Anunciado (ou tentado) e não entregue: UMA ronda de reparação, só com as ferramentas dos ficheiros.
       const falta = ficheiros?.entrega && (tentou || PODE_ANUNCIAR_FICHEIRO.test(texto)) ? await entrega(texto) : null;
@@ -607,6 +652,7 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
         }
       } else if (nomesDasAcoes.has(chamada.function.name)) {
         // Uma ação da app: argumentos que não são um objeto JSON não chegam à pessoa nem à app.
+        if (mudam.has(chamada.function.name)) tentouMudar = true;
         let argumentos;
         try {
           argumentos = JSON.parse(chamada.function.arguments || '{}');

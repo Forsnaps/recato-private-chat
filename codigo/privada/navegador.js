@@ -9,6 +9,7 @@ import { aleatorio, b64, de64 } from './bytes.js';
 
 const SESSAO_DO_SEPARADOR = 'privada.sessao';
 const LINGUA_DO_SEPARADOR = 'privada.lingua';
+const CARREGADOR_DO_SEPARADOR = 'privada.carregador';
 const BASE = 'recato-privada';
 const LOJA = 'chaves';
 const CHAVE = 'dispositivo';
@@ -168,13 +169,37 @@ export async function passeDoSite(site, janela = globalThis, { prazoMs = PRAZO_D
 // A janela pede ao carregador a lista das ações que a app oferece e, quando o modelo pede uma (e a pessoa diz que sim,
 // se ela muda dados), pede-lhe que a faça na página da app.
 
-/** Quanto se espera pela lista das ações (ms). Um carregador de antes das ações não responde: a janela fica sem elas. */
+/** A versão do carregador que abriu esta janela (acoes.js, VERSAO_DO_CARREGADOR), que vem depois do «#» e fica neste
+ *  separador, para recarregar a página; 1 se não veio nenhuma (um carregador de antes de 05/12/2026). Uma ligação com
+ *  o passe e sem versão é de um carregador antigo, mesmo que o separador tenha guardado outra. Lê-se antes de a sessão
+ *  tirar a ligação (sessaoDaLigacao). */
+export function carregadorDaLigacao(janela = globalThis) {
+  const parametros = new URLSearchParams((janela.location?.hash || '').slice(1));
+  const naLigacao = Number(parametros.get('carregador')) || 1;
+  try {
+    if (parametros.has('sessao')) {
+      janela.sessionStorage.setItem(CARREGADOR_DO_SEPARADOR, String(naLigacao));
+      return naLigacao;
+    }
+    return Number(janela.sessionStorage.getItem(CARREGADOR_DO_SEPARADOR)) || naLigacao;
+  } catch {
+    return naLigacao;
+  }
+}
+
+/** Quanto se espera pela lista das ações de um carregador sem versão (ms): pode ser de antes das ações, que não
+ *  responde, e a janela fica sem elas. Um com versão responde sempre, e por ele espera-se sem prazo (D7,
+ *  05/12/2026). */
 export const PRAZO_DA_LISTA_DAS_ACOES_MS = 3_000;
 
-/** As ações que a app onde a janela está oferece (acoesValidas); null se o carregador não respondeu. */
-export async function acoesDoSite(site, janela = globalThis, { prazoMs = PRAZO_DA_LISTA_DAS_ACOES_MS } = {}) {
+/** As ações que a app onde a janela está oferece (acoesValidas); null se o carregador não respondeu. Com *comVersao*
+ *  (um carregador que responde sempre à lista: carregadorDaLigacao), espera-se o que for preciso — a página da app
+ *  pode estar ocupada — até ao *sinal* (o «Parar»); sem ela, *prazoMs*. */
+export async function acoesDoSite(site, janela = globalThis, { comVersao = false, sinal = null,
+  prazoMs = PRAZO_DA_LISTA_DAS_ACOES_MS } = {}) {
   try {
-    const resposta = await pedirAoSite(site, MENSAGENS_DAS_ACOES.lista, {}, janela, { prazoMs });
+    const resposta = await pedirAoSite(site, MENSAGENS_DAS_ACOES.lista, {}, janela,
+      comVersao ? { sinal } : { prazoMs, sinal });
     return acoesValidas(resposta.acoes);
   } catch {
     return null;

@@ -1,6 +1,6 @@
 // O aspeto da janela do Recato num site (29/11/2026, fs_chat_autonomo models/janela.py): a cor da empresa e a cor do
-// que fica por cima dela, e se o site onde a janela está é um dos que a chave autoriza. Sem dependências: serve o ecrã
-// (privada.js) e o carregador que o programador põe no site (carregador.js).
+// que fica por cima dela, se o site onde a janela está é um dos que a chave autoriza e o texto de quando o saldo a para.
+// Sem dependências: serve o ecrã (privada.js) e o carregador que o programador põe no site (carregador.js).
 
 const COR = /^#[0-9a-f]{6}$/i;
 /** A cor que não diz outra: a do Recato. */
@@ -24,6 +24,14 @@ const contraste = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 export function corPorCima(cor) {
   const fundo = luminancia(corValida(cor));
   return contraste(fundo, luminancia(ESCURA)) >= contraste(fundo, luminancia(CLARA)) ? ESCURA : CLARA;
+}
+
+/** A chave do texto (textos.js) de quando o saldo para a janela, pelo *motivo* que o aspeto diz (03/12/2026, o Pedro:
+ *  «deve avisar que a conta não tem saldo»): 'limite' — quem paga a chave chegou ao limite do mês que o titular lhe
+ *  pôs, com saldo na conta —, ou outro qualquer (ou nenhum), a conta sem saldo. *aMeio*: a resposta foi cortada a meio. */
+export function chaveDoSemSaldo(motivo, { aMeio = false } = {}) {
+  if (motivo === 'limite') return aMeio ? 'limite_do_mes_a_meio' : 'limite_do_mes';
+  return aMeio ? 'sem_saldo_a_meio' : 'sem_saldo';
 }
 
 /** Um endereço com asterisco da chave (29/11/2026, apps com um endereço por cliente): «https://*.dominio[:porta]». */

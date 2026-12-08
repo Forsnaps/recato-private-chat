@@ -329,11 +329,3 @@ def paginas(pedido_json, *ficheiros):
     if leitor.pedidos:
         return _json({'pedidos': leitor.pedidos})
     return _json({'fim': {'contexto': contexto}})
-
-
-def limites():
-    """Os limites do chat para os anexos (JSON), para o ecrã os conferir antes
-    de ler (o chat confere-os em _process_attachments)."""
-    return _json({nome: getattr(ctrl, nome) for nome in (
-        '_MAX_ATTACHMENTS', '_MAX_ATTACHMENT_BYTES', '_MAX_ATTACHMENTS_TOTAL_BYTES', '_LIMIAR_FICHAS_CHARS',
-        'ANEXOS_SEM_FICHA_MAX_CHARS')})

@@ -79,7 +79,6 @@ export const TEXTOS = {
   anexar: ['Juntar imagens ou documentos', 'Add images or documents'],
   tirar_imagem: ['Tirar esta imagem', 'Remove this image'],
   tirar_ficheiro: ['Tirar este documento', 'Remove this document'],
-  demasiados_ficheiros: ['No máximo 5 documentos por mensagem.', 'At most 5 documents per message.'],
   // Os ficheiros que o Recato faz (27/10/2026), para descarregar.
   descarregar: ['Descarregar %s', 'Download %s'],
   a_preparar_ficheiro: ['A preparar…', 'Preparing…'],
@@ -87,14 +86,18 @@ export const TEXTOS = {
   nao_e_imagem: ['Só se podem juntar imagens (fotografias, capturas de ecrã).',
                  'You can only add images (photos, screenshots).'],
   imagem_invalida: ['Não foi possível abrir esta imagem.', 'Could not open this image.'],
-  demasiadas_imagens: ['No máximo 8 imagens por mensagem.', 'At most 8 images per message.'],
   a_ver_imagens: ['A ver as imagens…', 'Looking at the images…'],
+  // As imagens da conversa que não cabem no pedido descrevem-se uma vez, como no chat (V37, D7, 06/12/2026).
+  a_ver_imagens_da_conversa: ['A ver as imagens da conversa: {feitas} de {total}…',
+                              "Looking at the conversation's images: {feitas} of {total}…"],
   erro_imagens: ['Não foi possível ler as imagens. Tenta outra vez.', 'Could not read the images. Please try again.'],
   // Uma vez, a quem tinha o histórico ligado neste aparelho (19/11/2026): as conversas guardadas foram apagadas.
   historico_apagado: ['As conversas privadas deixaram de ficar guardadas, e as que estavam guardadas foram apagadas.',
                       'Private chats are no longer saved, and the ones that were saved have been deleted.'],
-  sem_sessao: ['Abre a conversa privada a partir do Recato: botão «Privada», na caixa de escrita.',
-               'Open the private chat from Recato: the «Private» button in the message box.'],
+  // Desde 21/11/2026 abre-se no menu «Privacidade» da caixa de escrita (fs_chat_autonomo, menu_privacidade.xml);
+  // até aí era o botão «Privada».
+  sem_sessao: ['Abre a conversa privada a partir do Recato: menu «Privacidade», na caixa de escrita, e depois «Abrir ecrã privado».',
+               'Open the private chat from Recato: the «Privacy» menu in the message box, then «Open private screen».'],
   faixa_web: ['Esta página vem do servidor do Recato: sem a extensão (ou a app) não consegues confirmar que é a publicada.',
               'This page comes from Recato\'s server: without the extension (or the app) you cannot confirm it is the published one.'],
   como_confirmar: ['Como confirmar', 'How to check'],
@@ -102,7 +105,13 @@ export const TEXTOS = {
   // elementos deles vêm no index.html de todos os sítios, escondidos.
   nao_autorizada: ['Este assistente não está autorizado nesta app.',
                    'This assistant is not authorised in this app.'],
-  indisponivel: ['O assistente não está disponível de momento.', 'The assistant is not available right now.'],
+  // Quem paga a chave da janela chegou ao limite do mês que o titular da conta lhe pôs, com saldo na conta (03/12/2026,
+  // o Pedro: a janela diz porque não está disponível). Sem saldo na conta, são sem_saldo e sem_saldo_a_meio de
+  // TEXTOS_DA_JANELA.
+  limite_do_mes: ['O assistente não está disponível: chegou ao limite de gasto deste mês.',
+                  'The assistant isn\'t available: it has reached this month\'s spending limit.'],
+  limite_do_mes_a_meio: ['Não consegui terminar: chegou ao limite de gasto deste mês.',
+                         'I couldn\'t finish: this month\'s spending limit has been reached.'],
   fechar: ['Fechar', 'Close'],
   funciona_com: ['Funciona com Recato', 'Powered by Recato'],
   // As ações da app onde a janela está (30/11/2026, acoes.js): também só na janela. O aviso do topo quando a app as
@@ -133,9 +142,13 @@ export const TEXTOS_DA_JANELA = {
           'What you write here, and the images and documents you add, is encrypted in this browser and only read inside the secure enclave. Neither Recato nor this app can read it. The chat is not saved: when you leave this page, it is gone. If a web search is needed, the assistant warns you first: searching makes the chat less private.'],
   fechar_o_separador: ['Podes fechar esta janela: a resposta continua e fica à tua espera neste browser.',
                        'You can close this window: the response carries on and will be waiting for you in this browser.'],
-  sem_saldo: ['O assistente não está disponível de momento.', 'The assistant is not available right now.'],
-  sem_saldo_a_meio: ['Não consegui terminar: o assistente deixou de estar disponível de momento.',
-                     'I couldn\'t finish: the assistant is not available right now.'],
+  // Sem saldo na conta de quem paga: diz-se porquê (03/12/2026, o Pedro: «deve avisar que a conta não tem saldo»), mas
+  // nunca que é preciso carregar — quem conversa não tem conta no Recato. «a» e «conta» sempre juntos ( ): um
+  // «a» sozinho no fim da linha lia-se mal.
+  sem_saldo: ['O assistente não está disponível: a conta não tem saldo.',
+              'The assistant isn\'t available: the account has no balance left.'],
+  sem_saldo_a_meio: ['Não consegui terminar: a conta ficou sem saldo.',
+                     'I couldn\'t finish: the account has run out of balance.'],
   saldo_em_uso_espera: ['Há muitos pedidos ao mesmo tempo. Esta resposta continua quando houver vez…',
                         'There are many requests at the same time. This reply will carry on when there is room…'],
   saldo_em_uso_a_meio: ['Não consegui terminar: há muitos pedidos ao mesmo tempo. Daqui a pouco, pede «continua».',

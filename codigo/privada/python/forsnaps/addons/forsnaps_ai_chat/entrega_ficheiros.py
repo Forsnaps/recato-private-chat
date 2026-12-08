@@ -63,7 +63,7 @@ _DE_ANTES = re.compile('\\b(?:anterior(?:es)?|acima|antes(?!\\s+de\\b)|previous|
 
 def formatos(texto):
     texto = texto or ''
-    return {f for f, padrao in _FORMATOS.items() if re.search(padrao, texto, re.I)}
+    return {f for (f, padrao) in _FORMATOS.items() if re.search(padrao, texto, re.I)}
 
 def _o_que_pede(mensagem):
     mensagem = _FORMATO_RECUSADO.sub(' ', _ORIGEM.sub('', mensagem or ''))
@@ -105,13 +105,13 @@ def _anuncios(texto, padrao):
             yield anuncio
 
 def anuncia_imagem_ou_video(resposta):
-    return {tipo for tipo, _com_nome in _anunciados(resposta)}
+    return {tipo for (tipo, _com_nome) in _anunciados(resposta)}
 
 def media_em_falta(resposta, entregues, graficos=False):
     entregues = set(entregues) - {None}
     if 'imagem' in entregues:
         entregues.add('gráfico')
-    return {tipo for tipo, com_nome in _anunciados(resposta) if tipo not in entregues and (com_nome or not entregues) and (graficos or tipo != 'gráfico')}
+    return {tipo for (tipo, com_nome) in _anunciados(resposta) if tipo not in entregues and (com_nome or not entregues) and (graficos or tipo != 'gráfico')}
 
 def _anunciados(resposta):
     texto = resposta or ''
@@ -167,13 +167,13 @@ def _grupos_exigidos(mensagem):
     return grupos
 
 def tipo_de_imagem(dados):
-    for extensao, (mime, assinatura) in _IMAGENS.items():
+    for (extensao, (mime, assinatura)) in _IMAGENS.items():
         if dados and assinatura(dados):
             return (extensao, mime)
     return None
 
 def tipo_de_video(dados):
-    for extensao, (mime, assinatura) in _VIDEOS.items():
+    for (extensao, (mime, assinatura)) in _VIDEOS.items():
         if dados and assinatura(dados):
             return (extensao, mime)
     return None
@@ -195,7 +195,7 @@ def formato_valido(nome, mimetype, dados):
     nome = nome or ''
     formato = nome.rsplit('.', 1)[-1].lower() if '.' in nome else ''
     if formato in _IMAGENS or formato in _VIDEOS:
-        mime, assinatura = _IMAGENS.get(formato) or _VIDEOS[formato]
+        (mime, assinatura) = _IMAGENS.get(formato) or _VIDEOS[formato]
         return formato if dados and mimetype == mime and assinatura(dados) else None
     if not dados or formato not in documentos.FORMATOS_GERAVEIS or mimetype != documentos.MIMES.get(formato):
         return None

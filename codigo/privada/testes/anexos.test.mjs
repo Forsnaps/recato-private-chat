@@ -6,7 +6,7 @@ import { before, test } from 'node:test';
 
 import {
   comOsAnexos, deBase64, fazerFichas, ferramentaDosAnexos, ficheiroEditado, ficheirosParaLer, LIMITES_DOS_ANEXOS,
-  lerAnexos, lerAsPaginas, ORIGINAL_EM_FALTA, originaisParaGuardar, temFichas, textoDosAnexosComFicha,
+  lerAnexos, lerAsPaginas, ORIGINAL_EM_FALTA, originaisParaGuardar, temFichas, textoParaProcurar,
 } from '../anexos.js';
 import { pythonDoEcraEmNode } from './python_do_ecra.mjs';
 
@@ -137,30 +137,35 @@ test('um PDF digitalizado e um PowerPoint com imagens na mesma mensagem leem-se 
   assert.doesNotMatch(contexto, /⟦/);
 });
 
-test('os erros dos anexos são os do chat (formato antigo sem LibreOffice, ficheiro vazio, demasiados)', async () => {
+test('os erros dos anexos são os do chat (formato antigo sem LibreOffice, ficheiro vazio) e não há máximo de anexos', async () => {
   const doc = await lerAnexos([{ nome: 'velho.doc', mime: 'application/msword', dados: new Uint8Array([0xd0, 0xcf, 0x11,
     0xe0, 1, 2]) }], { python, novoId: contador() });
   assert.match(doc.contexto, /- \[application\/msword\] velho\.doc \(0\.0 KB\) — tipo de ficheiro não suportado para análise directa\./);
   // No chat um ficheiro vazio chega como base64 vazio: «Anexo inválido.», como aqui.
   assert.deepEqual(await lerAnexos([{ nome: 'vazio.txt', mime: 'text/plain', dados: new Uint8Array() }],
     { python, novoId: contador() }), { erro: 'Anexo inválido.' });
-  const seis = Array.from({ length: 6 }, (_v, i) => ({ nome: `${i}.txt`, mime: 'text/plain', dados: new Uint8Array([65]) }));
-  assert.deepEqual(await lerAnexos(seis, { python, novoId: contador() }), { erro: 'Máximo de 5 anexos por mensagem.' });
+  // Como no chat (04/12/2026, decisão do Pedro): eram no máximo 5.
+  const doze = Array.from({ length: 12 }, (_v, i) => ({ nome: `${i}.txt`, mime: 'text/plain', dados: new Uint8Array([65]) }));
+  const lidos = await lerAnexos(doze, { python, novoId: contador() });
+  assert.equal(lidos.erro, undefined);
+  assert.deepEqual(lidos.anexos.map((a) => a.nome), doze.map((d) => d.nome));
 });
 
-test('o histórico manda o texto inteiro nas 3 mensagens mais recentes, a ficha sempre e, nas outras, os nomes', () => {
-  const comAnexo = (n, extra = {}) => ({ papel: 'eu', texto: `pergunta ${n}`, anexos: [{ id: n, nome: `${n}.pdf` }],
-    contextoDosAnexos: `\n\nANEXOS ${n}`, ...extra });
-  const mensagens = [comAnexo(1), { papel: 'recato', texto: 'r' }, comAnexo(2), comAnexo(3, { fichasDosAnexos: 'FICHA — 3.pdf' }),
-    comAnexo(4), comAnexo(5), { papel: 'eu', texto: 'obrigado' }];
-  assert.deepEqual(comOsAnexos(mensagens).map((m) => m.texto), [
-    'pergunta 1\n\n[Esta mensagem tinha anexos (1.pdf); conteúdo omitido por brevidade.]', 'r',
-    'pergunta 2\n\nANEXOS 2', 'pergunta 3\n\nFICHA — 3.pdf', 'pergunta 4\n\nANEXOS 4', 'pergunta 5\n\nANEXOS 5',
-    'obrigado']);
-  assert.equal(mensagens[0].texto, 'pergunta 1', 'As mensagens da conversa não mudam.');
-  assert.ok(temFichas(mensagens));
-  assert.equal(textoDosAnexosComFicha(mensagens), '\n\nANEXOS 3');
-});
+test('o histórico manda a ficha sempre e o texto inteiro de todas as mensagens que cabem (D7: eram só as 3 mais recentes)',
+  () => {
+    const comAnexo = (n, extra = {}) => ({ papel: 'eu', texto: `pergunta ${n}`, anexos: [{ id: n, nome: `${n}.pdf` }],
+      contextoDosAnexos: `\n\nANEXOS ${n}`, ...extra });
+    const mensagens = [comAnexo(1), { papel: 'recato', texto: 'r' }, comAnexo(2),
+      comAnexo(3, { fichasDosAnexos: 'FICHA — 3.pdf' }), comAnexo(4), comAnexo(5), { papel: 'eu', texto: 'obrigado' }];
+    const historico = comOsAnexos(mensagens);
+    assert.deepEqual(historico.map((m) => m.texto), ['pergunta 1\n\nANEXOS 1', 'r', 'pergunta 2\n\nANEXOS 2',
+      'pergunta 3\n\nFICHA — 3.pdf', 'pergunta 4\n\nANEXOS 4', 'pergunta 5\n\nANEXOS 5', 'obrigado']);
+    assert.ok(historico.every((m) => !m.semOTextoDosAnexos));
+    assert.equal(mensagens[0].texto, 'pergunta 1', 'As mensagens da conversa não mudam.');
+    assert.ok(temFichas(mensagens));
+    const pedido = historico.map((m) => ({ role: m.papel === 'eu' ? 'user' : 'assistant', content: m.texto }));
+    assert.equal(textoParaProcurar(mensagens, pedido), '\n\nANEXOS 3', 'Só o texto que não vai no pedido.');
+  });
 
 test('um anexo grande lê-se uma vez para as fichas, pelo método do chat, com o modelo pedido pelo ecrã', async () => {
   const contexto = `\n\nANEXOS DO UTILIZADOR (ids: mapa.xlsx → id 3):\n- [Excel] mapa.xlsx (80.0 KB) — texto extraído:\n\`\`\`\n${
@@ -229,13 +234,18 @@ test('os ficheiros que o modelo pode ler são os anexos e os feitos na conversa'
     { id: 2, nome: 'b.docx', mime: 'x' }]);
 });
 
-test('os originais guardam-se com a conversa, os mais recentes até ao máximo', () => {
-  const mensagens = [{ papel: 'eu', anexos: [{ id: 1 }] }, { papel: 'eu', anexos: [{ id: 2 }, { id: 3 }] }];
-  const bytes = new Map([[1, new Uint8Array(600)], [2, new Uint8Array(600)], [3, 'QUJD']]);
-  const guardados = originaisParaGuardar(mensagens, (id) => bytes.get(id) || null, 900);
-  assert.deepEqual(Object.keys(guardados).sort(), ['2', '3'], 'O mais antigo já não cabe.');
+test('os originais guardam-se com a conversa, todos (D7: sem o máximo de 1 MB)', () => {
+  // Mais do que o 1 MB de antes (D7, 05/12/2026): o limite é o espaço do aparelho (privada.js, criarEspera).
+  const mensagens = [{ papel: 'eu', anexos: [{ id: 1 }] }, { papel: 'recato', texto: 'ok' },
+    { papel: 'eu', anexos: [{ id: 2 }, { id: 3 }, { id: 4 }] }];
+  const grande = Uint8Array.from({ length: 1536 * 1024 }, (_, i) => i % 251);
+  const bytes = new Map([[1, new Uint8Array(600)], [2, grande], [3, 'QUJD']]);
+  const guardados = originaisParaGuardar(mensagens, (id) => bytes.get(id) || null);
+  assert.deepEqual(Object.keys(guardados).sort(), ['1', '2', '3'], 'Todos os que há; o 4 já não estava.');
   assert.equal(guardados[3], 'QUJD', 'O que já estava guardado fica como estava.');
-  assert.deepEqual([...deBase64(guardados[2])], [...new Uint8Array(600)]);
+  assert.deepEqual([...deBase64(guardados[1])], [...new Uint8Array(600)]);
+  assert.deepEqual(deBase64(guardados[2]), grande, 'O de 1,5 MB vai inteiro.');
+  assert.equal(originaisParaGuardar(mensagens, (id) => bytes.get(id) || null)[2], guardados[2], 'O mesmo base64.');
 });
 
 // ── as páginas digitalizadas dos PDF (30/10/2026, decisão do Pedro: «sim» ao pdf.js) ──

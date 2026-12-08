@@ -54,13 +54,24 @@ export function criarEsperas({ armazem, fechar, abrir, conta }) {
     return chave;
   }
 
+  async function gravarCifrado(registo) {
+    const iv = aleatorio(12);
+    const dados = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await chaveDasEsperas(true),
+      new TextEncoder().encode(JSON.stringify(registo))));
+    await armazem.gravar(prefixo + registo.id, { iv: b64(iv), dados: b64(dados) });
+  }
+
   return {
-    /** Guarda (ou atualiza) a espera *registo* — {id, ...}. */
+    /** Guarda (ou atualiza) a espera *registo* — {id, ...}. Os originais dos anexos vão todos (D7, 05/12/2026: era
+     *  só 1 MB; anexos.js, originaisParaGuardar): se a espera com eles não couber no espaço que o browser ou o
+     *  telemóvel dão, guarda-se sem eles, e o modelo sabe que já não estão (ORIGINAL_EM_FALTA). */
     async guardar(registo) {
-      const iv = aleatorio(12);
-      const dados = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await chaveDasEsperas(true),
-        new TextEncoder().encode(JSON.stringify(registo))));
-      await armazem.gravar(prefixo + registo.id, { iv: b64(iv), dados: b64(dados) });
+      try {
+        await gravarCifrado(registo);
+      } catch (erro) {
+        if (!Object.keys(registo.conversa?.originais || {}).length) throw erro;
+        await gravarCifrado({ ...registo, conversa: { ...registo.conversa, originais: {} } });
+      }
     },
 
     /** As esperas desta conta, da mais antiga para a mais nova; as que já não abrem, ou passaram do prazo, apagam-se. */

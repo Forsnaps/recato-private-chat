@@ -25,8 +25,17 @@
 // As ações da app (30/11/2026, acoes.js): o que a página da app puser em window.RecatoAcoes (ou window.RecatoActions)
 // lê-se quando a janela pede a lista — antes ou depois de o carregador chegar, e a app pode trocá-las quando quiser —
 // e cada ação faz-se aqui, na página da app, com a sessão de quem lá está.
-import { acoesDaPagina, fazerAcao, MENSAGENS_DAS_ACOES } from './acoes.js';
+import { acoesDaPagina, fazerAcao, MENSAGENS_DAS_ACOES, VERSAO_DO_CARREGADOR } from './acoes.js';
 import { corPorCima, corValida } from './aspeto.js';
+
+/** O texto do painel (TEXTOS_DO_CARREGADOR) quando o passe falha (*erro*, de pedirPasse): no 402 a conta não tem
+ *  saldo, e diz-se (03/12/2026); no 403 «setor» o Recato completo não existe naquela conta (07/12/2026); qualquer
+ *  outra falha é a geral. */
+export const textoDaFalhaDoPasse = (erro) => {
+  if (erro?.status === 402) return 'sem_saldo';
+  if (erro?.status === 403 && (erro?.motivo === 'setor' || erro?.motivo === 'sector')) return 'sem_setor';
+  return 'erro';
+};
 
 /** As mensagens que a janela manda ao site (navegador.js, MENSAGENS_DA_JANELA). */
 export const MENSAGEM_DO_PASSE = 'recato-janela:passe';
@@ -38,6 +47,15 @@ export const TEXTOS_DO_CARREGADOR = {
   titulo: ['Assistente', 'Assistant'],
   a_abrir: ['A abrir o assistente…', 'Opening the assistant…'],
   erro: ['Não foi possível abrir o assistente.', 'Could not open the assistant.'],
+  // O passe recusado com 402 (03/12/2026, o Pedro: a janela diz porque não está disponível): no Recato completo, a
+  // conta da app não tem saldo para a conta de um cliente novo. O mesmo texto da janela (textos.js); «a» e «conta»
+  // sempre juntos ( ).
+  sem_saldo: ['O assistente não está disponível: a conta não tem saldo.',
+              'The assistant isn\'t available: the account has no balance left.'],
+  // O passe recusado com 403 «setor» (07/12/2026, «sim» do Pedro: a janela diz porquê): o Recato completo só
+  // existe nas contas do setor Programação, e o site pode estar configurado para ele numa conta de outro setor.
+  sem_setor: ['O assistente não está disponível: o Recato completo só existe nas contas do setor Programação.',
+              'The assistant isn\'t available: the full Recato only exists in Programming sector accounts.'],
 };
 
 /** O desenho do botão do canto e do painel («Como na Forsnaps», do K3.1, 30/11/2026). A cor do botão vem no anfitrião
@@ -346,22 +364,55 @@ export function lerConfiguracao(script, documento) {
     botao: String(dados.botao || dados.button || '').trim() };
 }
 
-/** O endereço da janela, com o passe depois do «#» (essa parte nunca chega a servidor nenhum). */
+/** O endereço da janela, com o passe depois do «#» (essa parte nunca chega a servidor nenhum) e a versão deste
+ *  carregador (D7, 05/12/2026): com ela, a janela sabe que ele responde sempre à lista das ações e pergunta-lha antes de
+ *  cada resposta, sem prazo (navegador.js, carregadorDaLigacao). */
 export function enderecoDaJanela(origem, passe) {
   const parametros = new URLSearchParams({ sessao: passe.sessao, carteiro: passe.carteiro, prazo: String(passe.prazo) });
   if (passe.lingua) parametros.set('lingua', passe.lingua);
+  parametros.set('carregador', String(VERSAO_DO_CARREGADOR));
   return `${origem}/#${parametros}`;
 }
 
+/** O endereço de entrada do Recato completo (01/12/2026, fs_chat_autonomo, janela_completa.py), se *valor* for um:
+ *  https, ou http no próprio computador do programador (localhost), para ele ensaiar. */
+export function entradaValida(valor) {
+  if (typeof valor !== 'string') return '';
+  try {
+    const url = new URL(valor);
+    const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+    return url.protocol === 'https:' || (url.protocol === 'http:' && local) ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
 /** Um passe pedido ao servidor do site (*endereco*): {sessao, carteiro, prazo, lingua}, venha ele com os nomes
- *  portugueses ou com os ingleses ({session, server, expires_in, language}). Erro se a resposta não o trouxer. */
+ *  portugueses ou com os ingleses ({session, server, expires_in, language}); ou, no Recato completo
+ *  (01/12/2026), {entrada, lingua} ({entry, language}): o endereço onde a pessoa entra na conta. Erro se a resposta
+ *  não trouxer nenhum; com o *status* do HTTP se o site recusou (402: a conta não tem saldo). */
 export async function pedirPasse(endereco, lingua, pedir = (...argumentos) => fetch(...argumentos)) {
   const resposta = await pedir(endereco, {
     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ lingua, language: lingua }),
   });
-  if (!resposta.ok) throw new Error(`passe: HTTP ${resposta.status}`);
+  if (!resposta.ok) {
+    // O corpo da recusa, quando o site o manda em JSON (403 {"erro": "setor"} no Recato completo fora das contas
+    // do setor Programação, 07/12/2026): a janela diz o motivo em vez do texto geral.
+    let motivo;
+    try {
+      const corpo = await resposta.json();
+      motivo = corpo?.erro ?? corpo?.error;
+    } catch {
+      motivo = undefined;
+    }
+    throw Object.assign(new Error(`passe: HTTP ${resposta.status}`),
+                        { status: resposta.status, ...(typeof motivo === 'string' ? { motivo } : {}) });
+  }
   const dados = (await resposta.json()) || {};
+  const entrada = entradaValida(dados.entrada ?? dados.entry);
+  const linguaDaEntrada = dados.lingua ?? dados.language;
+  if (entrada) return { entrada, ...(typeof linguaDaEntrada === 'string' ? { lingua: linguaDaEntrada } : {}) };
   const sessao = dados.sessao ?? dados.session;
   const carteiro = dados.carteiro ?? dados.server;
   const prazo = Number(dados.prazo ?? dados.expires_in);
@@ -454,6 +505,8 @@ export function criarCarregador({ janela = globalThis, documento = globalThis.do
   botao.setAttribute('aria-label', t('abrir'));
   painel.setAttribute('aria-label', t('titulo'));
   let iframe = null;
+  /** A origem da janela aberta: a da página da conversa privada, ou a da conta, no Recato completo. */
+  let origemDaJanela = config.origem;
   let aCarregar = false;
   let aberto = false;
   /** O modo «barra»: abre-se pelo botão da app (data-botao), e não pelo do canto. */
@@ -515,12 +568,21 @@ export function criarCarregador({ janela = globalThis, documento = globalThis.do
         mensagem(null);
         if (aberto) iframe?.focus({ preventScroll: true });
       }, { once: true });
-      iframe.src = enderecoDaJanela(config.origem, passe);
+      if (passe.entrada) {
+        // O Recato completo: a conta, com o ditado e o copiar a funcionar dentro do iframe.
+        origemDaJanela = new URL(passe.entrada).origin;
+        iframe.allow = 'microphone; clipboard-write';
+        iframe.src = passe.entrada;
+      } else {
+        origemDaJanela = config.origem;
+        iframe.src = enderecoDaJanela(config.origem, passe);
+      }
       painel.append(iframe);
-    } catch {
+    } catch (e) {
       iframe?.remove();
       iframe = null;
-      mensagem('erro', t('erro'));
+      // O 402 do passe (fs_chat_autonomo, controllers/janela.py) é a conta sem saldo: diz-se, como na janela.
+      mensagem('erro', t(textoDaFalhaDoPasse(e)));
     } finally {
       aCarregar = false;
     }
@@ -573,7 +635,7 @@ export function criarCarregador({ janela = globalThis, documento = globalThis.do
   const acoes = () => acoesDaPagina(janela.RecatoAcoes ?? janela.RecatoActions, avisar);
   // Só a janela que este carregador abriu, com a origem dela.
   janela.addEventListener('message', (evento) => aMensagemDaJanela(evento, {
-    iframe, origem: config.origem, fechar, passeNovo: () => pedirPasse(config.passe, lingua, pedir), acoes,
+    iframe, origem: origemDaJanela, fechar, passeNovo: () => pedirPasse(config.passe, lingua, pedir), acoes,
   }));
   const por = () => {
     if (config.botao) {

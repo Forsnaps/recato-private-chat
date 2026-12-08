@@ -13,16 +13,16 @@ from docx.text.run import Run
 from lxml import etree
 from . import documentos as _d
 _w = _d._w
-_W_P, _W_R, _W_PPR, _W_RPR = (_d._W_P, _d._W_R, _w('pPr'), _w('rPr'))
-_W_T, _W_DEL_TEXT = (_w('t'), _w('delText'))
-_W_INSTR, _W_DEL_INSTR = (_w('instrText'), _w('delInstrText'))
-_W_INS, _W_DEL, _W_MOVE_FROM, _W_MOVE_TO = (_w('ins'), _w('del'), _w('moveFrom'), _w('moveTo'))
-_W_ID, _W_AUTOR, _W_DATA, _W_VAL = (_w('id'), _w('author'), _w('date'), _w('val'))
+(_W_P, _W_R, _W_PPR, _W_RPR) = (_d._W_P, _d._W_R, _w('pPr'), _w('rPr'))
+(_W_T, _W_DEL_TEXT) = (_w('t'), _w('delText'))
+(_W_INSTR, _W_DEL_INSTR) = (_w('instrText'), _w('delInstrText'))
+(_W_INS, _W_DEL, _W_MOVE_FROM, _W_MOVE_TO) = (_w('ins'), _w('del'), _w('moveFrom'), _w('moveTo'))
+(_W_ID, _W_AUTOR, _W_DATA, _W_VAL) = (_w('id'), _w('author'), _w('date'), _w('val'))
 _INSERCOES = frozenset({_W_INS, _W_MOVE_TO})
 _APAGAMENTOS = frozenset({_W_DEL, _W_MOVE_FROM})
 _MARCAS = _INSERCOES | _APAGAMENTOS
 _MOVIMENTOS = frozenset({_W_MOVE_FROM, _W_MOVE_TO})
-_W_INICIO, _W_FIM, _W_REFERENCIA = (_w('commentRangeStart'), _w('commentRangeEnd'), _w('commentReference'))
+(_W_INICIO, _W_FIM, _W_REFERENCIA) = (_w('commentRangeStart'), _w('commentRangeEnd'), _w('commentReference'))
 _MARCADORES = (_W_INICIO, _W_FIM, _w('bookmarkStart'), _w('bookmarkEnd'))
 _W_SO_FORMATO = (_w('rPrChange'), _w('pPrChange'))
 _W_DOCUMENTO = _w('document')
@@ -33,7 +33,6 @@ _TODAS = frozenset({'todas', 'all', '*'})
 _ID_ALTERACAO_RE = re.compile('^[Aa]?(\\d+)$')
 _PALAVRAS_RE = re.compile('\\w+|\\s+|[^\\w\\s]')
 MAX_SOBRE = 200
-MAX_COMENTARIO = 2000
 MOTIVO_COM_MARCAS = 'o parágrafo tem alterações controladas por aceitar: edita com "track_changes": true, ou aceita/rejeita primeiro as alterações dele'
 
 def _parte(doc, tipo_de_relacao):
@@ -116,14 +115,14 @@ class _Alteracao:
         self.pedacos.append((marca.tag in _INSERCOES, texto, marca.tag in _MOVIMENTOS))
 
     def descricao(self):
-        quem = f'{self.autor or 'Autor desconhecido'} ({self.id})'
+        quem = f"{self.autor or 'Autor desconhecido'} ({self.id})"
         if not self.pedacos:
             if self.marcas_de_paragrafo[0].tag in _APAGAMENTOS:
                 return f'[{quem} juntou este parágrafo ao seguinte]'
             return f'[{quem} partiu o parágrafo aqui]'
-        inserido = ''.join((t for ins, t, _m in self.pedacos if ins))
-        apagado = ''.join((t for ins, t, _m in self.pedacos if not ins))
-        if any((m for _i, _t, m in self.pedacos)):
+        inserido = ''.join((t for (ins, t, _m) in self.pedacos if ins))
+        apagado = ''.join((t for (ins, t, _m) in self.pedacos if not ins))
+        if any((m for (_i, _t, m) in self.pedacos)):
             if inserido and (not apagado):
                 return f'[{quem} pôs aqui «{inserido}», movido de outro sítio]'
             if apagado and (not inserido):
@@ -135,7 +134,7 @@ class _Alteracao:
             return f'[{quem} inseriu {o}«{inserido}»]'
         if apagado:
             return f'[{quem} apagou {o}«{apagado}»]'
-        todos = [ins for ins, _t, _m in self.pedacos]
+        todos = [ins for (ins, _t, _m) in self.pedacos]
         verbo = 'inseriu' if all(todos) else 'apagou' if not any(todos) else 'alterou'
         return f'[{quem} {verbo} uma imagem ou um campo]'
 
@@ -152,7 +151,7 @@ class _Comentario:
 
     def nota(self):
         sobre = f' sobre «{self.sobre}»' if self.sobre.strip() else ''
-        return f'[comentário {self.id} de {self.autor or 'autor desconhecido'}{sobre}: «{self.texto}»]'
+        return f"[comentário {self.id} de {self.autor or 'autor desconhecido'}{sobre}: «{self.texto}»]"
 
     def como_dict(self):
         item = {'id': self.id, 'autor': self.autor, 'texto': self.texto}
@@ -165,7 +164,7 @@ def _comentarios_do_documento(doc):
     if parte is None:
         return []
     saida = []
-    for n, el in enumerate(parte.element.iter(_w('comment')), 1):
+    for (n, el) in enumerate(parte.element.iter(_w('comment')), 1):
         linhas = (''.join((t.text or '' for t in p.iter(_W_T))).strip() for p in el.iter(_W_P))
         saida.append(_Comentario(f'C{n}', el.get(_W_ID), el.get(_W_AUTOR) or '', ' '.join((l for l in linhas if l))))
     return saida
@@ -189,7 +188,7 @@ class _Leitura:
             self._ler_alteracoes(u, eventos)
             for pedacos in abertos.values():
                 pedacos.append(' ')
-            for tipo, valor, marca in eventos:
+            for (tipo, valor, marca) in eventos:
                 if tipo == 'inicio':
                     if valor in por_w_id:
                         abertos[valor] = []
@@ -207,7 +206,7 @@ class _Leitura:
                     for pedacos in abertos.values():
                         pedacos.append(texto)
             self.so_formato += sum((1 for x in u.elemento.iter(*_W_SO_FORMATO) if _paragrafo_de(x) is u.elemento))
-        for n, g in enumerate(self.alteracoes, 1):
+        for (n, g) in enumerate(self.alteracoes, 1):
             g.id = f'A{n}'
         self.por_id = {g.id: g for g in self.alteracoes}
         self.comentarios_por_unidade = {}
@@ -217,8 +216,8 @@ class _Leitura:
         self.numeros = _Numeracao(doc).numeros(self.unidades)
 
     def _ler_alteracoes(self, u, eventos):
-        itens, atual, com_texto_normal = ([], None, False)
-        for tipo, r, marca in eventos:
+        (itens, atual, com_texto_normal) = ([], None, False)
+        for (tipo, r, marca) in eventos:
             if tipo != 'trecho':
                 continue
             texto = _texto_de(r) if _de_texto(r) else ''
@@ -244,7 +243,7 @@ class _Leitura:
                 continue
             autor = m.get(_W_AUTOR) or ''
             inserida = m.tag in _INSERCOES
-            if atual is not None and atual.autor == autor and atual.pedacos and all((ins == inserida for ins, _t, _m in atual.pedacos)):
+            if atual is not None and atual.autor == autor and atual.pedacos and all((ins == inserida for (ins, _t, _m) in atual.pedacos)):
                 atual.marcas_de_paragrafo.append(m)
                 atual.inteiro = not com_texto_normal and sum((isinstance(i, _Alteracao) for i in itens)) == 1
             else:
@@ -280,16 +279,16 @@ class _Leitura:
         return ' '.join((x for x in [self.numeros.get(u.id), texto, *notas] if x))
 
     def linhas_de_resumo(self):
-        n, c, f = (len(self.alteracoes), len(self.comentarios), self.so_formato)
+        (n, c, f) = (len(self.alteracoes), len(self.comentarios), self.so_formato)
         if not (n or c or f):
             return []
         partes = []
         if n:
-            partes.append(f'{n} {('alteração controlada' if n == 1 else 'alterações controladas')} por aceitar ({', '.join(self.autores())})')
+            partes.append(f"{n} {('alteração controlada' if n == 1 else 'alterações controladas')} por aceitar ({', '.join(self.autores())})")
         if c:
-            partes.append(f'{c} {('comentário' if c == 1 else 'comentários')}')
+            partes.append(f"{c} {('comentário' if c == 1 else 'comentários')}")
         if f:
-            partes.append(f'{f} {('alteração' if f == 1 else 'alterações')} só de formatação (não se mostram)')
+            partes.append(f"{f} {('alteração' if f == 1 else 'alterações')} só de formatação (não se mostram)")
         linhas = ['--- Este Word tem ' + '; '.join(partes) + ' ---']
         notacao = []
         if n:
@@ -308,7 +307,7 @@ def _romano(n):
     if not 0 < n < 4000:
         return str(n)
     saida = ''
-    for valor, letras in ((1000, 'M'), (900, 'CM'), (500, 'D'), (400, 'CD'), (100, 'C'), (90, 'XC'), (50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'), (5, 'V'), (4, 'IV'), (1, 'I')):
+    for (valor, letras) in ((1000, 'M'), (900, 'CM'), (500, 'D'), (400, 'CD'), (100, 'C'), (90, 'XC'), (50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'), (5, 'V'), (4, 'IV'), (1, 'I')):
         while n >= valor:
             saida += letras
             n -= valor
@@ -355,8 +354,8 @@ class _Numeracao:
                 inicio = _val(o, 'startOverride')
                 sobrepostos[int(o.get(_w('ilvl')) or 0)] = (int(inicio) if inicio and inicio.lstrip('-').isdigit() else None, o.find(_w('lvl')))
             self.listas[n.get(_w('numId'))] = (_val(n, 'abstractNumId'), sobrepostos)
-        for aid, estilo in ligacoes.items():
-            num_id, _ilvl = self._do_estilo(estilo)
+        for (aid, estilo) in ligacoes.items():
+            (num_id, _ilvl) = self._do_estilo(estilo)
             alvo = self.listas.get(num_id, (None, None))[0]
             if not self.niveis.get(aid) and alvo in self.niveis:
                 self.niveis[aid] = self.niveis[alvo]
@@ -365,35 +364,35 @@ class _Numeracao:
         for _ in range(20):
             if estilo not in self.estilos:
                 return (None, None)
-            base, num_id, ilvl = self.estilos[estilo]
+            (base, num_id, ilvl) = self.estilos[estilo]
             if num_id is not None:
                 return (num_id, ilvl)
             estilo = base
         return (None, None)
 
     def _nivel(self, aid, sobrepostos, ilvl):
-        _inicio, lvl = sobrepostos.get(ilvl, (None, None))
+        (_inicio, lvl) = sobrepostos.get(ilvl, (None, None))
         return lvl if lvl is not None else self.niveis.get(aid, {}).get(str(ilvl))
 
     def numero(self, p_el):
         ppr = p_el.find(_W_PPR)
         num_pr = ppr.find(_w('numPr')) if ppr is not None else None
-        num_id, ilvl = (_val(num_pr, 'numId'), _val(num_pr, 'ilvl'))
+        (num_id, ilvl) = (_val(num_pr, 'numId'), _val(num_pr, 'ilvl'))
         if num_id is None or ilvl is None:
-            do_estilo, ilvl_do_estilo = self._do_estilo(_val(ppr, 'pStyle'))
+            (do_estilo, ilvl_do_estilo) = self._do_estilo(_val(ppr, 'pStyle'))
             num_id = num_id if num_id is not None else do_estilo
             ilvl = ilvl if ilvl is not None else ilvl_do_estilo
         if not num_id or num_id == '0' or num_id not in self.listas:
             return None
         ilvl = min(8, max(0, int(ilvl) if ilvl and ilvl.isdigit() else 0))
-        aid, sobrepostos = self.listas[num_id]
+        (aid, sobrepostos) = self.listas[num_id]
         lvl = self._nivel(aid, sobrepostos, ilvl)
         if lvl is None:
             return None
         contadores = self.contadores.setdefault(aid, [None] * 9)
         if num_id not in self.usadas:
             self.usadas.add(num_id)
-            for nivel, (inicio, _lvl) in sobrepostos.items():
+            for (nivel, (inicio, _lvl)) in sobrepostos.items():
                 if inicio is not None and 0 <= nivel < 9:
                     contadores[nivel] = inicio - 1
         atual = contadores[ilvl]
@@ -468,7 +467,7 @@ def estrutura_docx(doc):
         if comentarios:
             item['comentarios'] = [c.como_dict() for c in comentarios]
         unidades.append(item)
-    return _d._limitar(unidades, _d.MAX_UNIDADES)
+    return unidades
 
 def resumo(doc):
     leitura = _Leitura(doc)
@@ -512,29 +511,29 @@ class _Escrita:
 
     def metade(self, marca):
         el = OxmlElement('w:' + etree.QName(marca).localname)
-        for nome, valor in marca.attrib.items():
+        for (nome, valor) in marca.attrib.items():
             el.set(nome, valor)
         el.set(_W_ID, self._novo_id())
         return el
 
 def _diferencas(antigo, novo):
-    a, b = (_PALAVRAS_RE.findall(antigo), _PALAVRAS_RE.findall(novo))
+    (a, b) = (_PALAVRAS_RE.findall(antigo), _PALAVRAS_RE.findall(novo))
     juntas = []
     for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         juntas.append(list(op))
         while len(juntas) >= 3 and juntas[-1][0] != 'equal' and (juntas[-2][0] == 'equal') and (juntas[-3][0] != 'equal') and (not ''.join(a[juntas[-2][1]:juntas[-2][2]]).strip()):
-            antes, depois = (juntas[-3], juntas[-1])
+            (antes, depois) = (juntas[-3], juntas[-1])
             juntas[-3:] = [['replace', antes[1], depois[2], antes[3], depois[4]]]
-    pa, pb = ([0], [0])
+    (pa, pb) = ([0], [0])
     for palavra in a:
         pa.append(pa[-1] + len(palavra))
     for palavra in b:
         pb.append(pb[-1] + len(palavra))
-    return [(pa[i1], pa[i2], pb[j1], pb[j2]) for tag, i1, i2, j1, j2 in juntas if tag != 'equal']
+    return [(pa[i1], pa[i2], pb[j1], pb[j2]) for (tag, i1, i2, j1, j2) in juntas if tag != 'equal']
 
 def _partir_trecho(r, k):
     direita = OxmlElement('w:r')
-    for nome, valor in r.attrib.items():
+    for (nome, valor) in r.attrib.items():
         direita.set(nome, valor)
     propriedades = r.find(_W_RPR)
     if propriedades is not None:
@@ -565,7 +564,7 @@ def _partir_em(p, k):
 
 def _trechos_entre(p, i1, i2):
     esquerda = direita = None
-    dentro, pos = ([], 0)
+    (dentro, pos) = ([], 0)
     for run in _d._trechos_docx(p):
         n = len(run.text)
         if n:
@@ -598,7 +597,7 @@ def _por_depois(esc, ancora, novo):
             for x in resto:
                 metade.append(x)
             pai.addnext(metade)
-        ancora, pai = (pai, pai.getparent())
+        (ancora, pai) = (pai, pai.getparent())
     ancora.addnext(novo)
 
 def _por_antes(esc, ancora, novo):
@@ -610,7 +609,7 @@ def _por_antes(esc, ancora, novo):
             for x in resto:
                 metade.append(x)
             pai.addprevious(metade)
-        ancora, pai = (pai, pai.getparent())
+        (ancora, pai) = (pai, pai.getparent())
     ancora.addprevious(novo)
 
 def _desembrulhar(el):
@@ -654,10 +653,10 @@ def _apagar_trecho(esc, r, p_el):
 
 def _reescrever_com_marcas(esc, p, novo):
     criadas = []
-    for i1, i2, j1, j2 in reversed(_diferencas(_d._texto_docx(p), novo)):
+    for (i1, i2, j1, j2) in reversed(_diferencas(_d._texto_docx(p), novo)):
         _partir_em(p, i1)
         _partir_em(p, i2)
-        esquerda, apagados, direita = _trechos_entre(p, i1, i2)
+        (esquerda, apagados, direita) = _trechos_entre(p, i1, i2)
         texto = novo[j1:j2]
         if texto:
             inserido = esc.marca('ins')
@@ -761,13 +760,13 @@ def _fora_das_marcas(el):
     return el
 
 def _comentar(esc, texto, primeiro=None, ultimo=None, p_el=None):
-    comentario = esc.doc.comments.add_comment(text=texto[:MAX_COMENTARIO], author=esc.autor, initials=esc.iniciais)
+    comentario = esc.doc.comments.add_comment(text=texto, author=esc.autor, initials=esc.iniciais)
     cid = str(comentario.comment_id)
-    inicio, fim = (OxmlElement('w:commentRangeStart'), OxmlElement('w:commentRangeEnd'))
+    (inicio, fim) = (OxmlElement('w:commentRangeStart'), OxmlElement('w:commentRangeEnd'))
     inicio.set(_W_ID, cid)
     fim.set(_W_ID, cid)
     referencia = OxmlElement('w:r')
-    propriedades, estilo = (OxmlElement('w:rPr'), OxmlElement('w:rStyle'))
+    (propriedades, estilo) = (OxmlElement('w:rPr'), OxmlElement('w:rStyle'))
     estilo.set(_W_VAL, 'CommentReference')
     propriedades.append(estilo)
     referencia.append(propriedades)
@@ -797,7 +796,7 @@ def _extremos_do_trecho(p, trecho):
         return _extremos_dos_trechos(p)
     _partir_em(p, i)
     _partir_em(p, i + len(trecho))
-    _esq, dentro, _dir = _trechos_entre(p, i, i + len(trecho))
+    (_esq, dentro, _dir) = _trechos_entre(p, i, i + len(trecho))
     return (dentro[0]._r, dentro[-1]._r) if dentro else _extremos_dos_trechos(p)
 
 def _tem_marcas(p_el):
@@ -816,7 +815,7 @@ def _juntar_ao_seguinte(p_el):
     if seguinte is None:
         return
     posicao = 1 if seguinte.find(_W_PPR) is not None else 0
-    for i, x in enumerate([x for x in p_el if x.tag != _W_PPR]):
+    for (i, x) in enumerate([x for x in p_el if x.tag != _W_PPR]):
         seguinte.insert(posicao + i, x)
     p_el.getparent().remove(p_el)
 
@@ -839,9 +838,9 @@ def _decidir(g, aceitar):
             _juntar_ao_seguinte(p_el)
 
 def _limpar_movimentos(doc):
-    cabecalhos, rodapes, _escondidas = _d._partes_de_cabecalhos_e_rodapes(doc)
+    (cabecalhos, rodapes, _escondidas) = _d._partes_de_cabecalhos_e_rodapes(doc)
     for raiz in [doc.element] + [parte.element for parte in cabecalhos + rodapes]:
-        for marca, marcadores in ((_W_MOVE_FROM, ('moveFromRangeStart', 'moveFromRangeEnd')), (_W_MOVE_TO, ('moveToRangeStart', 'moveToRangeEnd'))):
+        for (marca, marcadores) in ((_W_MOVE_FROM, ('moveFromRangeStart', 'moveFromRangeEnd')), (_W_MOVE_TO, ('moveToRangeStart', 'moveToRangeEnd'))):
             if next(raiz.iter(marca), None) is None:
                 for x in list(raiz.iter(*(_w(n) for n in marcadores))):
                     x.getparent().remove(x)
@@ -869,7 +868,7 @@ def editar_docx(doc, edicoes, revisao=None, autor=''):
         revisao = bool(leitura.alteracoes)
     esc = _Escrita(doc, autor)
     por_id = {u.id: u for u in unidades}
-    aplicadas, ignoradas = ([], [])
+    (aplicadas, ignoradas) = ([], [])
 
     def unidade(e, chave='id'):
         return por_id.get(_d._normalizar_id(e.get(chave)))
@@ -884,10 +883,10 @@ def editar_docx(doc, edicoes, revisao=None, autor=''):
         if p_el.getroottree().getroot().tag != _W_DOCUMENTO:
             ignorar({'comentario': texto}, 'o Word não aceita comentários em cabeçalhos e rodapés')
             return False
-        primeiro, ultimo = extremos or (None, None)
+        (primeiro, ultimo) = extremos or (None, None)
         _comentar(esc, texto.strip(), primeiro, ultimo, p_el)
         return True
-    decisoes, insercoes, reescritas, notas, apagamentos = ([], [], [], [], [])
+    (decisoes, insercoes, reescritas, notas, apagamentos) = ([], [], [], [], [])
     for e in edicoes:
         if not isinstance(e, dict):
             ignoradas.append(e)
@@ -933,7 +932,7 @@ def editar_docx(doc, edicoes, revisao=None, autor=''):
         if not isinstance(texto, str):
             ignorar(e, 'falta o texto do parágrafo novo')
             continue
-        novos = _inserir_paragrafos(esc, u, texto[:_d.MAX_CONTEUDO_CHARS], depois, revisao, ultimos.get(u.id) if depois else None)
+        novos = _inserir_paragrafos(esc, u, texto, depois, revisao, ultimos.get(u.id) if depois else None)
         if depois:
             ultimos[u.id] = novos[-1]
         comentar(e, (_primeiro_conteudo(novos[0]), _ultimo_conteudo(novos[-1])), novos[0])
@@ -946,7 +945,7 @@ def editar_docx(doc, edicoes, revisao=None, autor=''):
         if not _no_documento(u.elemento):
             ignorar(e, 'o parágrafo juntou-se ao seguinte ao aceitar ou rejeitar uma alteração')
             continue
-        texto = _sem_numero(e['texto'][:_d.MAX_CONTEUDO_CHARS], leitura.numeros.get(u.id))
+        texto = _sem_numero(e['texto'], leitura.numeros.get(u.id))
         if revisao:
             criadas = _reescrever_com_marcas(esc, u.paragrafo, texto)
             espelho = _d._espelho_no_recurso(u.elemento)
@@ -1004,7 +1003,7 @@ def _linhas_que_podem_ficar_vazias(unidades):
     return linhas
 
 def _tirar_linhas_vazias(linhas):
-    for tr, antes in linhas.items():
+    for (tr, antes) in linhas.items():
         tabela = next(tr.iterancestors(_d._W_TBL), None)
         pai = tr.getparent()
         if not antes or tabela is None or pai is None or ''.join(tr.itertext()).strip() or (next(tr.iter(_d._w('drawing'), _d._w('pict')), None) is not None) or (len(_d._linhas_da_tabela_docx(tabela)) <= 1):
