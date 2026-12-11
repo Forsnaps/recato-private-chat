@@ -14,7 +14,9 @@ export const FERRAMENTAS_DE_FICHEIROS = DADOS.ficheiros.ferramentas;
 export const REGRAS_DOS_FICHEIROS = DADOS.ficheiros.prompt;
 
 const A_PREPARAR = ['A preparar %(nome)s…', 'Preparing %(nome)s…'];
-const aPreparar = (nome, lingua) => A_PREPARAR[lingua === 'en' ? 1 : 0].replace('%(nome)s', nome);
+// A função no lugar do texto: um nome com «$&», «$'» ou «$`» sairia trocado numa substituição por texto (08/12/2026;
+// testes/ficheiros.test.mjs).
+export const aPreparar = (nome, lingua) => A_PREPARAR[lingua === 'en' ? 1 : 0].replace('%(nome)s', () => nome);
 const erroDaFerramenta = (mensagem) => JSON.stringify({ error: mensagem });
 
 // ── a entrega dos ficheiros (30/10/2026, pedido do Pedro: como no chat) ──

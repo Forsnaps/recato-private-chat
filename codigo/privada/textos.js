@@ -19,6 +19,12 @@ export const TEXTOS = {
   enviar: ['Enviar', 'Send'],
   // O «Parar» (28/10/2026): a única coisa que para uma resposta; o texto do chat do Recato.
   parar: ['Parar', 'Stop'],
+  // A mensagem que a pessoa escreve a meio do trabalho (08/12/2026): o modelo continua com ela na ronda seguinte; se a
+  // resposta acabar primeiro, segue como a pergunta seguinte. O %s é o texto dela.
+  mensagem_a_meio: ['A pessoa escreveu isto a meio do trabalho que estás a fazer (não é uma pergunta nova: faz parte do mesmo pedido). Continua o trabalho já com esta informação; não comeces de novo nem repitas o que já fizeste:\n\n%s',
+                    'The person wrote this while you were working (it is not a new question: it is part of the same request). Carry on with the work using this information; do not start over or repeat what you have already done:\n\n%s'],
+  a_meio_nota: ['Recebida a meio do trabalho', 'Received mid-work'],
+  a_meio_seguir: ['A seguir — segue quando esta resposta acabar', 'Next — it goes when this response ends'],
   interrompida: ['Resposta interrompida.', 'Response stopped.'],
   sem_rede: ['Sem ligação. A tentar outra vez…', 'No connection. Trying again…'],
   // Só no browser (página e extensão), enquanto responde (pedidos do Pedro, 28/10/2026): fechar o separador não
@@ -34,13 +40,15 @@ export const TEXTOS = {
   saldo_em_uso_a_meio: ['Não consegui terminar: o saldo que resta está a ser usado por outras respostas em curso. Quando uma terminar, pede «continua».',
                         'I couldn\'t finish: the remaining balance is being used by other replies in progress. When one finishes, ask me to «continue».'],
   erro: ['A resposta falhou. Tenta outra vez.', 'The answer failed. Please try again.'],
-  // Quanto pensa a conversa, «Normal» ou «Máximo» (os textos do chat do Recato, 26/10/2026). Na dica, o %s é a
+  // Quanto pensa a conversa, «Baixo», «Alto» ou «Máximo» (os textos do chat do Recato, 26/10/2026). Na dica, o %s é a
   // tecla que envia a pensar ao máximo.
   nivel_titulo: ['Pensar, nesta conversa', 'Thinking, in this chat'],
   nivel_dica: ['Pensar, nesta conversa · %s envia a pensar ao máximo',
                'Thinking, in this chat · %s sends with maximum thinking'],
-  normal: ['Normal', 'Normal'],
-  normal_nota: ['Pensa o necessário · responde mais depressa', 'Thinks as much as needed · answers faster'],
+  baixo: ['Baixo', 'Low'],
+  baixo_nota: ['Pensa menos · poupa pouco tempo · responde pior', 'Thinks less · saves little time · answers worse'],
+  alto: ['Alto', 'High'],
+  alto_nota: ['Pensa o necessário · responde mais depressa', 'Thinks as much as needed · answers faster'],
   maximo: ['Máximo', 'Max'],
   maximo_nota: ['Melhor nos pedidos difíceis · até 1–2 min · gasta mais saldo',
                 'Best for hard requests · up to 1–2 min · uses more balance'],

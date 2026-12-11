@@ -43,6 +43,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .msg { border-radius: 14px; padding: 12px 14px; max-width: 85%; white-space: pre-wrap; word-break: break-word; }
 .msg.eu { align-self: flex-end; background: var(--destaque); color: var(--sobre-destaque); }
 .msg.recato { align-self: flex-start; background: var(--resposta); }
+/* A nota da mensagem que a pessoa escreveu a meio do trabalho (08/12/2026). */
+.msg .a-meio { margin-top: 5px; font-size: 12px; font-style: italic; opacity: 0.85; }
 /* Tabelas das respostas (texto.js): palavras inteiras nas células e, se não couber, a tabela desliza para o lado. */
 .msg .tabela { overflow-x: auto; margin: 4px 0; white-space: normal; }
 .msg table { border-collapse: collapse; font-size: 14px; }
@@ -65,8 +67,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .nota-trabalho { margin: 0; padding: 10px 16px 0; border-top: 1px solid var(--linha); background: var(--superficie); font-size: 12px;
                  line-height: 1.4; color: var(--apoio); }
 .nota-trabalho:not([hidden]) + .caixa { border-top: 0; }
-/* Quanto pensa a conversa (como no chat do Recato, 26/10/2026): a pílula «Normal» ou «Máximo», ao lado das imagens e
-   sempre à mão, abre por cima da caixa o menu dos dois níveis. Num ecrã estreito a caixa de texto fica sozinha na
+/* Quanto pensa a conversa (como no chat do Recato, 26/10/2026): a pílula «Baixo», «Alto» ou «Máximo», ao lado das imagens e
+   sempre à mão, abre por cima da caixa o menu dos três níveis. Num ecrã estreito a caixa de texto fica sozinha na
    1.ª linha e os botões passam para baixo. */
 .nivel { display: flex; }
 .caixa .pilula { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; background: transparent;

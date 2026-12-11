@@ -21,11 +21,13 @@ test('cada texto pedido pelo ecrã existe, e cada texto daqui é usado no ecrã'
   }
 });
 
-test('quanto pensa a conversa: «Normal» ou «Máximo», com o que custa, como no chat do Recato', () => {
+test('quanto pensa a conversa: «Baixo», «Alto» ou «Máximo», como no chat do Recato', () => {
   assert.deepEqual(TEXTOS.nivel_titulo, ['Pensar, nesta conversa', 'Thinking, in this chat']);
-  assert.deepEqual(TEXTOS.normal, ['Normal', 'Normal']);
+  assert.deepEqual(TEXTOS.baixo, ['Baixo', 'Low']);
+  assert.deepEqual(TEXTOS.alto, ['Alto', 'High']);
   assert.deepEqual(TEXTOS.maximo, ['Máximo', 'Max']);
-  assert.equal(TEXTOS.normal_nota[0], 'Pensa o necessário · responde mais depressa');
+  assert.equal(TEXTOS.baixo_nota[0], 'Pensa menos · poupa pouco tempo · responde pior');
+  assert.equal(TEXTOS.alto_nota[0], 'Pensa o necessário · responde mais depressa');
   assert.equal(TEXTOS.maximo_nota[0], 'Melhor nos pedidos difíceis · até 1–2 min · gasta mais saldo');
   // A dica leva a tecla de enviar a pensar ao máximo no lugar do %s.
   for (const dica of TEXTOS.nivel_dica) assert.equal(dica.split('%s').length, 2, dica);

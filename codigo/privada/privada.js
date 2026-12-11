@@ -59,7 +59,7 @@ import { desenharPaginas } from './paginas.js';
 import { armazemIndexedDB, enderecoDoRecato, linguaDaLigacao } from './navegador.js';
 import {
   blocoDaData, comTentativas, confirmacaoDaConversa, desistiuEmBaixo, eSaldoEmUso, esperarComSinal,
-  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_MAXIMO, NIVEL_NORMAL, pedidoAoModelo, REGRAS_DA_PESQUISA,
+  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, pedidoAoModelo, REGRAS_DA_PESQUISA,
   responder, RespostaParada, RespostaSemSaldo, SEM_PRAZO_MS,
 } from './pesquisa.js';
 import { criarPlataforma } from './plataforma.js';
@@ -187,10 +187,11 @@ function mostrar(caixa, texto) {
 
 /** Uma mensagem na conversa; as da pessoa podem levar imagens (data URLs) e
  *  os documentos que juntou (pelo nome); as do Recato, os ficheiros que fez
- *  (para descarregar). */
-function mensagem(quem, texto, { imagens = [], ficheiros = [], anexos = [] } = {}) {
+ *  (para descarregar). *nota*: a da mensagem escrita a meio do trabalho. */
+function mensagem(quem, texto, { imagens = [], ficheiros = [], anexos = [], nota = '', antesDe = null } = {}) {
   const caixa = el('div', { classe: `msg ${quem}` });
   mostrar(caixa, texto);
+  if (nota) caixa.append(el('div', { classe: 'a-meio' }, nota));
   if (ficheiros.length) caixa.append(el('div', { classe: 'ficheiros' }, ...ficheiros.map(botaoDoFicheiro)));
   if (anexos.length) {
     caixa.append(el('div', { classe: 'documentos' }, ...anexos.map((a) => el('span', { classe: 'documento' },
@@ -200,7 +201,8 @@ function mensagem(quem, texto, { imagens = [], ficheiros = [], anexos = [] } = {
     caixa.prepend(el('div', { classe: 'miniaturas' },
       ...imagens.map((url) => el('img', { classe: 'miniatura', src: url, alt: '' }))));
   }
-  $('mensagens').appendChild(caixa);
+  if (antesDe?.parentNode) antesDe.parentNode.insertBefore(caixa, antesDe);
+  else $('mensagens').appendChild(caixa);
   caixa.scrollIntoView({ block: 'end' });
   return caixa;
 }
@@ -238,7 +240,7 @@ async function renovarSePreciso() {
 
 // ── a conversa ───────────────────────────────────────────────────────
 
-let atual = { mensagens: [], nivelMaximo: false };
+let atual = { mensagens: [], nivel: NIVEL_ALTO, nivelMaximo: false };
 /** O «sim/não» de um pedido de pesquisa (ou de uma ação da app) à espera da pessoa. */
 let confirmacaoPendente = null;
 
@@ -375,7 +377,9 @@ function mostrarConversa(conversa) {
   atual = conversa;
   $('mensagens').replaceChildren(el('p', { classe: 'aviso' }, textoDoAviso()));
   for (const m of conversa.mensagens) {
-    mensagem(m.papel, m.texto, { imagens: m.imagens || [], ficheiros: m.ficheiros || [], anexos: m.anexos || [] });
+    mensagem(m.papel, m.texto, { imagens: m.imagens || [], ficheiros: m.ficheiros || [], anexos: m.anexos || [],
+      // A nota da mensagem escrita a meio do trabalho (08/12/2026): ao voltar à conversa, continua lá.
+      nota: !m.aMeio ? '' : m.aMeio === 'a_seguir' ? t('a_meio_seguir') : t('a_meio_nota') });
   }
   mostrarNivel();
   mostrarWebSemPerguntar();
@@ -385,6 +389,18 @@ function mostrarConversa(conversa) {
  *  envia enquanto uma resposta vem a caminho (aResponder). */
 let pronta = false;
 let aResponder = false;
+
+/** As mensagens que a pessoa escreveu com uma resposta a correr (08/12/2026): entregues ao modelo na ronda seguinte, ou,
+ *  se a resposta acabar primeiro, como a pergunta seguinte. Cada uma: {texto, conversa, entrada, caixa}. */
+let aMeio = [];
+
+/** Quanto a nota «A seguir» fica à vista antes de a mensagem passar a pergunta normal (08/12/2026): o mesmo instante da
+ *  extensão (vscode-recato, NOTA_A_SEGUIR_MS), que é o que se vê sem atrasar a pergunta. */
+const NOTA_A_SEGUIR_MS = 100;
+
+/** O balão da resposta em curso (o «…» que vai crescendo): uma mensagem escrita a meio entra antes dele, e não por baixo
+ *  da resposta (08/12/2026). */
+let caixaDaResposta = null;
 
 /** A resposta em curso e o seu «Parar» (28/10/2026, pedido do Pedro: só o
  *  «Parar» a para; fechar o ecrã ou a app não). */
@@ -518,7 +534,7 @@ async function chamarParaAsFichas(mensagens, sinal = null) {
     try {
       return await comTentativas(async () => {
         const fluxo = await pedirAoModelo({ model: modelo, messages: mensagens, max_tokens: MAX_TOKENS_DAS_FICHAS,
-          reasoning_effort: NIVEL_NORMAL, stream: true, stream_options: { include_usage: true } }, { signal: sinal });
+          reasoning_effort: NIVEL_ALTO, stream: true, stream_options: { include_usage: true } }, { signal: sinal });
         const { texto, usage } = await lerFluxo(fluxo);
         if (usage) servidor.consumo(usage, 0, fluxo.pedidoDoCarteiro ?? null).catch(() => {});
         return texto;
@@ -583,7 +599,7 @@ async function descreverImagens(conversa, deFora, caixa, sinal) {
 /** O botão que descarrega um ficheiro feito na conversa. */
 function botaoDoFicheiro(ficheiro) {
   const rotulo = `📄 ${ficheiro.nome}`;
-  const b = el('button', { type: 'button', classe: 'ficheiro', title: t('descarregar').replace('%s', ficheiro.nome) },
+  const b = el('button', { type: 'button', classe: 'ficheiro', title: t('descarregar').replace('%s', () => ficheiro.nome) },
     rotulo);
   b.addEventListener('click', async () => {
     if (b.disabled) return;
@@ -631,7 +647,8 @@ let esperaAtual = null;
 function instantaneo(conversa, { semAUltima = false } = {}) {
   const emMemoria = bytesDosAnexos(conversa);
   const mensagens = semAUltima ? conversa.mensagens.slice(0, -1) : conversa.mensagens;
-  return { mensagens, nivelMaximo: !!conversa.nivelMaximo, pesquisaSemPerguntar: !!conversa.pesquisaSemPerguntar,
+  return { mensagens, nivel: nivelDa(conversa), nivelMaximo: nivelDa(conversa) === NIVEL_MAXIMO,
+    pesquisaSemPerguntar: !!conversa.pesquisaSemPerguntar,
     // As páginas já aceites nesta conversa (pesquisa.js, confirmacaoDaConversa; D6, 05/12/2026).
     paginasAceites: conversa.paginasAceites || [],
     ficheiroSeguinte: conversa.ficheiroSeguinte || 0,
@@ -713,14 +730,14 @@ async function comTrinco(id, fazer) {
   return navigator.locks.request(`privada.espera.${id}`, () => fazer());
 }
 
-/** A caixa de escrita: só com a caixa-forte verificada, e sem enviar
- *  enquanto uma resposta vem a caminho. */
+/** A caixa de escrita: só com a caixa-forte verificada. Com uma resposta a caminho, o mesmo botão é «Enviar» quando há
+ *  texto (a mensagem entra no trabalho em curso, 08/12/2026) e «Parar» quando não há. */
 function aplicarCaixa() {
+  const comTexto = Boolean($('texto').value.trim());
   $('texto').disabled = !pronta;
-  $('enviar').disabled = !pronta || aResponder;
-  // Enquanto responde, o «Enviar» dá lugar ao «Parar».
-  $('enviar').hidden = aResponder;
-  $('parar').hidden = !aResponder;
+  $('enviar').disabled = !pronta || (aResponder && !comTexto);
+  $('enviar').hidden = aResponder && !comTexto;
+  $('parar').hidden = !aResponder || comTexto;
   // Na página e na extensão, enquanto responde, a nota diz que se pode fechar o separador: a resposta continua e
   // fica à espera neste browser (pedidos do Pedro, 28/10/2026).
   $('nota-trabalho').hidden = !aResponder || plataforma.onde === 'app';
@@ -772,17 +789,18 @@ async function juntarFicheiros(ficheiros) {
 }
 
 // ── quanto pensa a conversa (como no chat do Recato, 26/10/2026) ───────
-// A pílula «Normal» ou «Máximo», sempre à mão, abre o menu dos dois níveis.
+// A pílula «Baixo», «Alto» ou «Máximo», sempre à mão, abre o menu dos três níveis.
 // Vale para a conversa toda; a resposta que já vem a caminho não muda de
 // nível.
 
-/** A pílula da conversa aberta e o ✓ do menu. */
+/** A pílula da conversa aberta e o ✓ do menu (três níveis, 08/12/2026). */
 function mostrarNivel() {
-  const maximo = !!atual.nivelMaximo;
-  $('nivel-texto').textContent = t(maximo ? 'maximo' : 'normal');
-  $('nivel').classList.toggle('ligado', maximo);
-  $('nivel-normal').setAttribute('aria-checked', String(!maximo));
-  $('nivel-maximo').setAttribute('aria-checked', String(maximo));
+  const nivel = nivelDa(atual);
+  $('nivel-texto').textContent = t(nivel === NIVEL_BAIXO ? 'baixo' : nivel === NIVEL_MAXIMO ? 'maximo' : 'alto');
+  $('nivel').classList.toggle('ligado', nivel !== NIVEL_ALTO);
+  for (const [id, valor] of [['nivel-baixo', NIVEL_BAIXO], ['nivel-alto', NIVEL_ALTO], ['nivel-maximo', NIVEL_MAXIMO]]) {
+    $(id).setAttribute('aria-checked', String(nivel === valor));
+  }
 }
 
 function abrirMenuNivel(aberto) {
@@ -790,10 +808,11 @@ function abrirMenuNivel(aberto) {
   $('nivel').setAttribute('aria-expanded', aberto ? 'true' : 'false');
 }
 
-function escolherNivel(maximo) {
+function escolherNivel(nivel) {
   abrirMenuNivel(false);
-  if (!!atual.nivelMaximo === maximo) return;
-  atual.nivelMaximo = maximo;
+  if (nivelDa(atual) === nivel) return;
+  atual.nivel = nivel;
+  atual.nivelMaximo = nivel === NIVEL_MAXIMO;
   mostrarNivel();
 }
 
@@ -916,21 +935,39 @@ async function lerOsDocumentos(conversa, m, documentos, caixa, sinal) {
   return { semFichas: true };
 }
 
-async function enviar(texto, { maximo = false, imagens = [], documentos = [] } = {}) {
+async function enviar(texto, { maximo = false, imagens = [], documentos = [], entradaExistente = null,
+  caixaExistente = null } = {}) {
   const conversa = atual;
   // Os ficheiros que esta resposta fizer (create_file, append_to_file, edit_document).
   const ficheiros = new Map();
-  if (maximo && !conversa.nivelMaximo) {
+  if (maximo && nivelDa(conversa) !== NIVEL_MAXIMO) {
+    conversa.nivel = NIVEL_MAXIMO;
     conversa.nivelMaximo = true;
     mostrarNivel();
   }
   const nivel = nivelDa(conversa);
-  const minha = { papel: 'eu', texto, ...(imagens.length ? { imagens } : {}) };
-  conversa.mensagens.push(minha);
-  mensagem('eu', texto, { imagens, anexos: documentos });
+  // A mensagem que a pessoa escreveu a meio e o fim da resposta apanhou (08/12/2026): já está na conversa, com o balão
+  // dela; passa a pergunta normal sem se duplicar, e a nota da entrega sai.
+  const minha = entradaExistente || { papel: 'eu', texto, ...(imagens.length ? { imagens } : {}) };
+  if (entradaExistente) {
+    if (entradaExistente.aMeio === 'a_seguir') {
+      // A nota «A seguir» fica um instante à vista (o ecrã desenha-a) e só depois sai (08/12/2026).
+      setTimeout(() => {
+        entradaExistente.aMeio = null;
+        caixaExistente?.querySelector('.a-meio')?.remove();
+      }, NOTA_A_SEGUIR_MS);
+    } else {
+      entradaExistente.aMeio = null;
+      caixaExistente?.querySelector('.a-meio')?.remove();
+    }
+  } else {
+    conversa.mensagens.push(minha);
+    mensagem('eu', texto, { imagens, anexos: documentos });
+  }
   const caixa = mensagem('recato', '…');
+  caixaDaResposta = caixa;
   const espera = criarEspera(conversa, { ficheiros });
-  await correrResposta(conversa, caixa, { ficheiros, espera, preparar: async (sinal) => {
+  await correrResposta(conversa, caixa, { ficheiros, espera, pergunta: entradaExistente ? null : minha, preparar: async (sinal) => {
     // Se o ecrã fechar já aqui, quem volta manda a mensagem outra vez (com os documentos).
     await espera.preparar({ texto, maximo, imagens,
       documentos: documentos.map((d) => ({ nome: d.nome, mime: d.mime, dados: b64(d.dados) })) });
@@ -974,7 +1011,7 @@ async function enviar(texto, { maximo = false, imagens = [], documentos = [] } =
  * parada ou falhada de vez —, deixa de esperar por quem fechou o ecrã.
  * *trincada*: quem chama já tem o trinco dela.
  */
-async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, trincada = false }) {
+async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, trincada = false, pergunta = null }) {
   aResponder = true;
   paragem = new AbortController();
   esperaAtual = espera;
@@ -991,7 +1028,7 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
     try {
       const preparado = await preparar(sinal);
       if (preparado.erro) {
-        conversa.mensagens.pop();
+        if (pergunta) conversa.mensagens = conversa.mensagens.filter((m) => m !== pergunta);
         mostrar(caixa, preparado.erro);
         return;
       }
@@ -1035,6 +1072,15 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
         // Os formatos que a pessoa pediu e os ficheiros que a resposta já fez antes de o ecrã fechar: a entrega.
         pedidoDaPessoa: conversa.mensagens.findLast((m) => m.papel === 'eu')?.texto || '',
         jaEntregues: [...ficheiros.values()],
+        // A mensagem que a pessoa escreveu a meio (08/12/2026): esta ronda já a leva, e o modelo continua com ela.
+        novasMensagens: () => {
+          const daConversa = aMeio.filter((m) => m.conversa === conversa);
+          if (!daConversa.length) return [];
+          aMeio = aMeio.filter((m) => m.conversa !== conversa);
+          for (const m of daConversa) m.entrada.aMeio = 'entregue';
+          // A função no replace: um texto com «$&» ou «$'» sairia trocado com uma string de substituição.
+          return daConversa.map((m) => ({ role: 'user', content: t('mensagem_a_meio').replace('%s', () => m.texto) }));
+        },
       }));
       mostrar(caixa, resposta);
       const feitos = [...ficheiros.values()];
@@ -1065,7 +1111,8 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
         conversa.mensagens.push({ papel: 'recato', texto: cortada, ...(feitos.length ? { ficheiros: feitos } : {}),
           ...comANota() });
       } else {
-        conversa.mensagens.pop();
+        // A pergunta desta resposta sai (não a última mensagem, que pode ser uma escrita a meio do trabalho, 08/12/2026).
+        if (pergunta) conversa.mensagens = conversa.mensagens.filter((m) => m !== pergunta);
         // Em ciclo (pesquisa.js, RespostaEmCiclo), o carteiro também para: cortar a leitura não chega, ele
         // continuava a receber e a guardar a resposta até ao teto (30/10/2026: 25 min e 43 MB de «!!!!»).
         if (e?.codigo === 'ciclo') esperaAtual?.parar();
@@ -1078,6 +1125,19 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
       aResponder = false;
       paragem = null;
       esperaAtual = null;
+      caixaDaResposta = null;
+      // A mensagem que a pessoa escreveu a meio e o fim da resposta apanhou (08/12/2026): segue como a pergunta
+      // seguinte, no lugar do balão que tinha. As outras ficam na fila e seguem no fim da nova resposta.
+      const primeiro = aMeio.find((m) => m.conversa === conversa);
+      if (primeiro && conversa === atual) {
+        aMeio = aMeio.filter((m) => m !== primeiro);
+        // A nota passa a «A seguir» até a resposta nova começar (o balão fica no lugar, sem se duplicar).
+        primeiro.entrada.aMeio = 'a_seguir';
+        const nota = primeiro.caixa?.querySelector('.a-meio');
+        if (nota) nota.textContent = t('a_meio_seguir');
+        enviar(primeiro.texto, { entradaExistente: primeiro.entrada, caixaExistente: primeiro.caixa })
+          .catch((e) => avisos.seFalhar('responder', e));
+      }
       aplicarCaixa();
       trabalhoAcabou();
       // Mostrada à pessoa, já não espera por ninguém: com o ecrã escondido (no Android, o separador fechado fica
@@ -1106,7 +1166,11 @@ async function retomar(registo) {
   }
   const ficheiros = new Map((registo.ficheiros || []).map((f) => [f.id, f]));
   const caixa = mensagem('recato', '…');
+  // Uma mensagem escrita a meio entra antes deste balão (08/12/2026).
+  caixaDaResposta = caixa;
   const espera = criarEspera(conversa, { id: registo.id, ficheiros, retomar: registo.ronda });
+  // Sem `finally` a limpar: é a `correrResposta` que o faz no fim, e um `finally` aqui apagava o balão de uma resposta nova
+  // que o fim desta tivesse começado.
   await correrResposta(conversa, caixa, { ficheiros, espera, trincada: true,
     preparar: async (sinal) => ({ mensagens: registo.ronda.mensagens, bytesImagens: registo.bytesImagens || 0,
       acoes: await lerAsAcoesDaApp(sinal) }) });
@@ -1301,7 +1365,21 @@ async function arrancar() {
   const enviarOTexto = (opcoes = {}) => {
     abrirMenuNivel(false);
     const texto = $('texto').value.trim();
-    if ((!texto && !porEnviar.length && !documentosPorEnviar.length) || $('enviar').disabled) return;
+    if (!texto && !porEnviar.length && !documentosPorEnviar.length) return;
+    // Com a resposta a caminho (08/12/2026), a mensagem entra no mesmo pedido, na ronda seguinte do modelo: aparece já na
+    // conversa e não espera pelo fim. Os anexos que estejam por juntar ficam para a pergunta seguinte.
+    if (aResponder) {
+      if (!texto) return;
+      const conversa = atual;
+      $('texto').value = '';
+      const entrada = { papel: 'eu', texto, aMeio: 'a_caminho' };
+      conversa.mensagens.push(entrada);
+      const caixa = mensagem('eu', texto, { nota: t('a_meio_nota'), antesDe: caixaDaResposta });
+      aMeio.push({ texto, conversa, entrada, caixa });
+      aplicarCaixa();
+      return;
+    }
+    if ($('enviar').disabled) return;
     $('texto').value = '';
     const imagens = porEnviar;
     const documentos = documentosPorEnviar;
@@ -1330,6 +1408,8 @@ async function arrancar() {
   // e, com Shift, a pensar ao máximo (a conversa fica no «Máximo»).
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || '');
   const comTeclado = !matchMedia('(pointer: coarse)').matches;
+  // O botão é «Enviar» ou «Parar» conforme há texto (08/12/2026).
+  $('texto').addEventListener('input', () => aplicarCaixa());
   $('texto').addEventListener('keydown', (evento) => {
     const tecla = teclaDaCaixa(evento, { comTeclado });
     if (!tecla) return;
@@ -1340,8 +1420,9 @@ async function arrancar() {
   $('nivel').title = comTeclado ? t('nivel_dica').replace('%s', `${mac ? 'Cmd' : 'Ctrl'}+Shift+Enter`)
     : t('nivel_titulo');
   $('nivel').addEventListener('click', () => abrirMenuNivel($('menu-nivel').hidden));
-  $('nivel-normal').addEventListener('click', () => escolherNivel(false));
-  $('nivel-maximo').addEventListener('click', () => escolherNivel(true));
+  $('nivel-baixo').addEventListener('click', () => escolherNivel(NIVEL_BAIXO));
+  $('nivel-alto').addEventListener('click', () => escolherNivel(NIVEL_ALTO));
+  $('nivel-maximo').addEventListener('click', () => escolherNivel(NIVEL_MAXIMO));
   $('tirar-web').addEventListener('click', voltarAPerguntar);
   document.addEventListener('keydown', (evento) => {
     if (evento.key === 'Escape') abrirMenuNivel(false);

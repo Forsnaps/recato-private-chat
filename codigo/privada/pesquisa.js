@@ -5,8 +5,9 @@
 // qualquer outro: o GLM-5.3 para o texto e, quando o pedido leva imagens, o
 // GLM-5.3-Flash, que as lê (26/10/2026; ver imagens.js). Se o Flash falhar, a
 // resposta falha: não há recurso. O nível de pensamento é o do chat do
-// Recato: o GLM-5.3 em «high» e, com a conversa no «Máximo» (a pílula «Normal /
-// Máximo» da caixa de escrita), em «max» (25–26/10/2026); o Flash com imagens
+// Recato: o GLM-5.3 em «high» e, com a conversa no «Baixo» ou no «Máximo» (a
+// pílula do nível da caixa de escrita), em «low»/«max» (25–26/10/2026; o
+// Baixo desde 08/12/2026); o Flash com imagens
 // sempre em «max» (ensaio de 22/10/2026: em «high» lia pior do que o K3).
 //
 // A pesquisa (decisão do Pedro, 25/10/2026: «com confirmação»): é o modelo, na
@@ -34,8 +35,11 @@ import DADOS from './pesquisa.json' with { type: 'json' };
 
 export const MODELO = 'glm-5.3';
 export const MODELO_DAS_IMAGENS = 'glm-5.3-flash';
-export const NIVEL_NORMAL = 'high';
+export const NIVEL_BAIXO = 'low';
+export const NIVEL_ALTO = 'high';
 export const NIVEL_MAXIMO = 'max';
+/** Os três níveis, do que pensa menos ao que pensa mais (08/12/2026). */
+export const NIVEIS = [NIVEL_BAIXO, NIVEL_ALTO, NIVEL_MAXIMO];
 export const FERRAMENTAS = DADOS.ferramentas;
 export const REGRAS_DA_PESQUISA = DADOS.regras;
 export const REGRAS_DA_DATA = DADOS.regras_da_data;
@@ -320,7 +324,8 @@ export async function comTentativas(fazer, { sinal = null, esperar = esperarComS
 }
 
 /** O nível de pensamento de uma conversa. */
-export const nivelDa = (conversa) => (conversa?.nivelMaximo ? NIVEL_MAXIMO : NIVEL_NORMAL);
+export const nivelDa = (conversa) => (NIVEIS.includes(conversa?.nivel)
+  ? conversa.nivel : conversa?.nivelMaximo ? NIVEL_MAXIMO : NIVEL_ALTO);
 
 /** Se as mensagens para o modelo levam imagens (blocos image_url). */
 export const levaImagens = (mensagens) => mensagens.some((m) => Array.isArray(m.content)
@@ -340,12 +345,13 @@ export function blocoDaData(agora = new Date(), fuso = Intl.DateTimeFormat().res
  *  *comFichas*: procurar_nos_anexos; *soFicheiros*: só as dos ficheiros (a
  *  ronda de reparação da entrega, ficheiros.js). *acoes*: as ferramentas das ações da app onde a janela está
  *  (acoes.js, 30/11/2026). Com o teto de saída do chat e os nomes das ferramentas do pedido (comNomesDoModelo). */
-export function pedidoAoModelo(mensagens, { nivel = NIVEL_NORMAL, ultima = false, comFicheiros = false,
+export function pedidoAoModelo(mensagens, { nivel = NIVEL_ALTO, ultima = false, comFicheiros = false,
   comFichas = false, soFicheiros = false, soAcoes = false, acoes = [] } = {}) {
   const imagens = levaImagens(mensagens);
   const pedido = {
     model: imagens ? MODELO_DAS_IMAGENS : MODELO,
-    reasoning_effort: imagens || nivel === NIVEL_MAXIMO ? NIVEL_MAXIMO : NIVEL_NORMAL,
+    // As imagens vão sempre no máximo (o Flash é que as lê); o resto segue o nível da conversa.
+    reasoning_effort: imagens ? NIVEL_MAXIMO : nivel,
     max_tokens: MAX_TOKENS,
     stream: true,
     stream_options: { include_usage: true },
@@ -523,7 +529,7 @@ async function resultadoDe(chamada, { confirmar, pesquisar }) {
  */
 export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar, aoEscrever, aoGastar, ficheiros,
   aoFicheiro, anexos, lingua, aoEtapa, sinal = null, esperar, semRede, aoSemRede, pedidoDaPessoa = '',
-  jaEntregues = [], corte = null, acoes = null }) {
+  jaEntregues = [], corte = null, acoes = null, novasMensagens = null }) {
   const nomesDasAcoes = new Set((acoes?.ferramentas || []).map((f) => f.function.name));
   // As ações que mudam dados, se alguma correu nesta resposta (feita, recusada ou falhada: tentou-se), e a ronda de
   // reparação de uma mudança anunciada sem ação (acoes.js, anunciaMudanca).
@@ -560,6 +566,11 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
   const tentativas = { sinal, esperar, semRede, aoFalhar: aoSemRede, texto: () => escrito };
   for (let ronda = 0; ; ronda += 1) {
     if (sinal?.aborted) throw new RespostaParada(escrito);
+    // A mensagem que a pessoa escreveu a meio do trabalho (08/12/2026): esta ronda já a leva, e o modelo continua com
+    // ela em vez de repetir o que já fez.
+    if (novasMensagens) {
+      for (const nova of novasMensagens()) conversa.push(nova);
+    }
     // Sem máximo de rondas (D7, 05/12/2026; o chat também já não o tem: eram 6): o modelo usa as ferramentas que
     // precisar, e só as rondas de reparação acabam numa sem ferramentas.
     const ultima = reparacao ? ronda >= reparacao.ate

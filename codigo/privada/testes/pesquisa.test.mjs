@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   blocoDaData, cicloNoFim, comTentativas, degenerado, desistiuEmBaixo, ESPERAS_S, esperarComSinal, FERRAMENTAS, lerFluxo,
   levaImagens,
-  MAX_TOKENS, MODELO, MODELO_DAS_IMAGENS, NIVEL_MAXIMO, NIVEL_NORMAL, nivelDa, NOMES_PARA_O_MODELO,
+  MAX_TOKENS, MODELO, MODELO_DAS_IMAGENS, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, nivelDa, NOMES_PARA_O_MODELO,
   comNomesDoModelo, PRAZO_DAS_TENTATIVAS_S, SEM_PRAZO_MS,
   pedidoAoModelo, pedidoDaPesquisa, PESQUISA_FALHADA, PESQUISA_RECUSADA, REGRAS_DA_PESQUISA, responder,
   RespostaEmCiclo, RespostaParada, RespostaSemSaldo, TENTATIVAS_SEM_ESTADO, tentarOutraVez, eSaldoEmUso, falhaDoFluxo,
@@ -43,13 +43,14 @@ function modeloFalso(...rondas) {
   };
 }
 
-test('o modelo é sempre o GLM-5.3 da Privatemode, em «high» ou, ao máximo, em «max»', () => {
+test('o modelo é sempre o GLM-5.3 da Privatemode, em «low», «high» ou, ao máximo, em «max»', () => {
   assert.equal(MODELO, 'glm-5.3');
   assert.equal(pedidoAoModelo([]).model, 'glm-5.3');
   assert.equal(pedidoAoModelo([]).reasoning_effort, 'high', 'Sem nada dito, o nível do chat do Recato.');
   assert.equal(pedidoAoModelo([], { nivel: NIVEL_MAXIMO }).reasoning_effort, 'max');
-  assert.equal(pedidoAoModelo([], { nivel: 'low' }).reasoning_effort, 'high', 'Só há «high» e «max».');
-  assert.equal(nivelDa({ mensagens: [] }), NIVEL_NORMAL);
+  assert.equal(pedidoAoModelo([], { nivel: NIVEL_BAIXO }).reasoning_effort, 'low', 'Os três níveis, desde 08/12/2026.');
+  assert.equal(nivelDa({ mensagens: [] }), NIVEL_ALTO);
+  assert.equal(nivelDa({ mensagens: [], nivel: NIVEL_BAIXO }), NIVEL_BAIXO);
   assert.equal(nivelDa({ mensagens: [], nivelMaximo: true }), NIVEL_MAXIMO);
   const pedido = pedidoAoModelo([{ role: 'user', content: 'olá' }]);
   assert.equal(pedido.stream, true);
@@ -202,7 +203,7 @@ test('a pesquisa confirmada sai, o resultado volta ao modelo e a resposta acaba 
   const gastos = [];
   const resposta = await responder({
     mensagens: [{ role: 'system', content: 'S' }, { role: 'user', content: 'Qual é o salário mínimo?' }],
-    nivel: NIVEL_NORMAL,
+    nivel: NIVEL_ALTO,
     pedir: modelo.pedir,
     confirmar: async (pedido) => { confirmados.push(pedido); return true; },
     pesquisar: async (nome, argumentos) => { pesquisados.push([nome, argumentos]); return '{"results":[]}'; },
