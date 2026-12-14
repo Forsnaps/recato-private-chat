@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import {
   blocoDaData, cicloNoFim, comTentativas, degenerado, desistiuEmBaixo, ESPERAS_S, esperarComSinal, FERRAMENTAS, lerFluxo,
   levaImagens,
-  MAX_TOKENS, MODELO, MODELO_DAS_IMAGENS, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, nivelDa, NOMES_PARA_O_MODELO,
+  MAX_TOKENS, MODELO, MODELO_DAS_IMAGENS, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, NIVEL_POR_OMISSAO, nivelDa,
+  NOMES_PARA_O_MODELO,
   comNomesDoModelo, PRAZO_DAS_TENTATIVAS_S, SEM_PRAZO_MS,
   pedidoAoModelo, pedidoDaPesquisa, PESQUISA_FALHADA, PESQUISA_RECUSADA, REGRAS_DA_PESQUISA, responder,
   RespostaEmCiclo, RespostaParada, RespostaSemSaldo, TENTATIVAS_SEM_ESTADO, tentarOutraVez, eSaldoEmUso, falhaDoFluxo,
@@ -46,10 +47,12 @@ function modeloFalso(...rondas) {
 test('o modelo é sempre o GLM-5.3 da Privatemode, em «low», «high» ou, ao máximo, em «max»', () => {
   assert.equal(MODELO, 'glm-5.3');
   assert.equal(pedidoAoModelo([]).model, 'glm-5.3');
-  assert.equal(pedidoAoModelo([]).reasoning_effort, 'high', 'Sem nada dito, o nível do chat do Recato.');
+  assert.equal(NIVEL_POR_OMISSAO, NIVEL_BAIXO, 'O de omissão é o Baixo, como no chat do Recato (12/12/2026).');
+  assert.equal(pedidoAoModelo([]).reasoning_effort, 'low', 'Sem nada dito, o nível de omissão.');
   assert.equal(pedidoAoModelo([], { nivel: NIVEL_MAXIMO }).reasoning_effort, 'max');
   assert.equal(pedidoAoModelo([], { nivel: NIVEL_BAIXO }).reasoning_effort, 'low', 'Os três níveis, desde 08/12/2026.');
-  assert.equal(nivelDa({ mensagens: [] }), NIVEL_ALTO);
+  assert.equal(nivelDa({ mensagens: [] }), NIVEL_BAIXO, 'Uma conversa sem nível começa no de omissão.');
+  assert.equal(nivelDa({ mensagens: [], nivel: NIVEL_ALTO }), NIVEL_ALTO);
   assert.equal(nivelDa({ mensagens: [], nivel: NIVEL_BAIXO }), NIVEL_BAIXO);
   assert.equal(nivelDa({ mensagens: [], nivelMaximo: true }), NIVEL_MAXIMO);
   const pedido = pedidoAoModelo([{ role: 'user', content: 'olá' }]);

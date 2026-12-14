@@ -59,7 +59,7 @@ import { desenharPaginas } from './paginas.js';
 import { armazemIndexedDB, enderecoDoRecato, linguaDaLigacao } from './navegador.js';
 import {
   blocoDaData, comTentativas, confirmacaoDaConversa, desistiuEmBaixo, eSaldoEmUso, esperarComSinal,
-  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, pedidoAoModelo, REGRAS_DA_PESQUISA,
+  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, NIVEL_POR_OMISSAO, pedidoAoModelo, REGRAS_DA_PESQUISA,
   responder, RespostaParada, RespostaSemSaldo, SEM_PRAZO_MS,
 } from './pesquisa.js';
 import { criarPlataforma } from './plataforma.js';
@@ -240,7 +240,7 @@ async function renovarSePreciso() {
 
 // ── a conversa ───────────────────────────────────────────────────────
 
-let atual = { mensagens: [], nivel: NIVEL_ALTO, nivelMaximo: false };
+let atual = { mensagens: [], nivel: NIVEL_POR_OMISSAO, nivelMaximo: false };
 /** O «sim/não» de um pedido de pesquisa (ou de uma ação da app) à espera da pessoa. */
 let confirmacaoPendente = null;
 
@@ -797,7 +797,7 @@ async function juntarFicheiros(ficheiros) {
 function mostrarNivel() {
   const nivel = nivelDa(atual);
   $('nivel-texto').textContent = t(nivel === NIVEL_BAIXO ? 'baixo' : nivel === NIVEL_MAXIMO ? 'maximo' : 'alto');
-  $('nivel').classList.toggle('ligado', nivel !== NIVEL_ALTO);
+  $('nivel').classList.toggle('ligado', nivel !== NIVEL_POR_OMISSAO);
   for (const [id, valor] of [['nivel-baixo', NIVEL_BAIXO], ['nivel-alto', NIVEL_ALTO], ['nivel-maximo', NIVEL_MAXIMO]]) {
     $(id).setAttribute('aria-checked', String(nivel === valor));
   }

@@ -40,6 +40,9 @@ export const NIVEL_ALTO = 'high';
 export const NIVEL_MAXIMO = 'max';
 /** Os três níveis, do que pensa menos ao que pensa mais (08/12/2026). */
 export const NIVEIS = [NIVEL_BAIXO, NIVEL_ALTO, NIVEL_MAXIMO];
+/** O nível com que começa uma conversa (12/12/2026, decisão do Pedro: «deixa o modo de pensamento default no nível
+ *  baixo para todos os modelos»): o Baixo, como no chat do Recato e no Recato Code. */
+export const NIVEL_POR_OMISSAO = NIVEL_BAIXO;
 export const FERRAMENTAS = DADOS.ferramentas;
 export const REGRAS_DA_PESQUISA = DADOS.regras;
 export const REGRAS_DA_DATA = DADOS.regras_da_data;
@@ -323,9 +326,9 @@ export async function comTentativas(fazer, { sinal = null, esperar = esperarComS
   }
 }
 
-/** O nível de pensamento de uma conversa. */
+/** O nível de pensamento de uma conversa; sem ele, o de omissão. */
 export const nivelDa = (conversa) => (NIVEIS.includes(conversa?.nivel)
-  ? conversa.nivel : conversa?.nivelMaximo ? NIVEL_MAXIMO : NIVEL_ALTO);
+  ? conversa.nivel : conversa?.nivelMaximo ? NIVEL_MAXIMO : NIVEL_POR_OMISSAO);
 
 /** Se as mensagens para o modelo levam imagens (blocos image_url). */
 export const levaImagens = (mensagens) => mensagens.some((m) => Array.isArray(m.content)
@@ -345,7 +348,7 @@ export function blocoDaData(agora = new Date(), fuso = Intl.DateTimeFormat().res
  *  *comFichas*: procurar_nos_anexos; *soFicheiros*: só as dos ficheiros (a
  *  ronda de reparação da entrega, ficheiros.js). *acoes*: as ferramentas das ações da app onde a janela está
  *  (acoes.js, 30/11/2026). Com o teto de saída do chat e os nomes das ferramentas do pedido (comNomesDoModelo). */
-export function pedidoAoModelo(mensagens, { nivel = NIVEL_ALTO, ultima = false, comFicheiros = false,
+export function pedidoAoModelo(mensagens, { nivel = NIVEL_POR_OMISSAO, ultima = false, comFicheiros = false,
   comFichas = false, soFicheiros = false, soAcoes = false, acoes = [] } = {}) {
   const imagens = levaImagens(mensagens);
   const pedido = {
