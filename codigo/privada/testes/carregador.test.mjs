@@ -81,9 +81,12 @@ test('o passe recusado com 402: o painel diz que a conta não tem saldo; as outr
     assert.equal(erro.status, 403);
     assert.equal(textoDaFalhaDoPasse(erro), 'sem_setor');
   }
+  // Com os particulares desde 22/12/2026 (decisão do Pedro), como na página /window.
   assert.deepEqual(TEXTOS_DO_CARREGADOR.sem_setor,
-                   ['O assistente não está disponível: o Recato completo só existe nas contas do setor Programação.',
-                    'The assistant isn\'t available: the full Recato only exists in Programming sector accounts.']);
+                   ['O assistente não está disponível: o Recato completo só existe nas contas dos particulares e '
+                    + 'nas do setor Programação.',
+                    'The assistant isn\'t available: the full Recato only exists in individuals\' accounts and in '
+                    + 'accounts in the Programming sector.']);
   // Um 403 sem corpo, ou com um corpo que não é JSON, continua a ser a falha geral.
   assert.equal(textoDaFalhaDoPasse(await falha(403, null)), 'erro');
   const semJson = await pedirPasse('/p', 'pt-PT', async () => ({

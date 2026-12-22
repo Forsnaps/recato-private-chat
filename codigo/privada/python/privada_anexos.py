@@ -262,6 +262,13 @@ class _PaginasDoEcra(ctrl.AiChatController):
         # A que o ecrã desenhou; a que ele não conseguiu falha aqui, e o chat dá-a por ler.
         return self._jpegs[(self._anexo, indice + 1)]
 
+    def _lotes_em_simultaneo(self, provider_key, api_key, lotes, progresso, guardar=None, orcamento=None):
+        """In the chat, the batches read at the same time, each in a thread of
+        its own; Pyodide has no threads, so none is read here and every batch
+        is left to the chat's _ler_os_lotes, one at a time (16/12/2026). It
+        is when planning that the screen sends them all at once."""
+        return {}, lotes
+
     def _call_provider(self, provider_key, api_key, model, messages, image_blocks=None, use_tools=True, **kwargs):
         numeros = [int(bloco['name'].rsplit(' ', 1)[-1]) for bloco in image_blocks or []]
         chave = f"{self._anexo}:{','.join(map(str, numeros))}"
@@ -314,9 +321,9 @@ def paginas(pedido_json, *ficheiros):
     leitor = _PaginasDoEcra(jpegs, pedido.get('respostas'), planear=bool(pedido.get('planear')))
     so_no_ecra.ULTIMA_ETAPA[0] = None
     antes = getattr(ctrl._chamada_local, 'orcamento', None)
-    # Sem threads, o caminho do chat de um lote de cada vez (o do orçamento em euros), sem teto: quem para é o
-    # «Parar» do ecrã.
-    ctrl._chamada_local.orcamento = {'eur_max': float('inf')}
+    # No budget here: the screen's «Parar» is what stops the reading, and with no threads the batches go one at a
+    # time (_PaginasDoEcra._lotes_em_simultaneo).
+    ctrl._chamada_local.orcamento = None
     try:
         contexto = leitor._ler_paginas_digitalizadas('privada', None, pedido.get('contexto') or '', anexos)
     except PedidoAoModelo as pausa:

@@ -53,9 +53,12 @@ export const TEXTOS_DO_CARREGADOR = {
   sem_saldo: ['O assistente não está disponível: a conta não tem saldo.',
               'The assistant isn\'t available: the account has no balance left.'],
   // O passe recusado com 403 «setor» (07/12/2026, «sim» do Pedro: a janela diz porquê): o Recato completo só
-  // existe nas contas do setor Programação, e o site pode estar configurado para ele numa conta de outro setor.
-  sem_setor: ['O assistente não está disponível: o Recato completo só existe nas contas do setor Programação.',
-              'The assistant isn\'t available: the full Recato only exists in Programming sector accounts.'],
+  // existe nas contas dos particulares (desde 22/12/2026, decisão do Pedro) e nas do setor Programação, e o site
+  // pode estar configurado para ele numa conta de outro setor. As mesmas palavras da página /window.
+  sem_setor: ['O assistente não está disponível: o Recato completo só existe nas contas dos particulares e nas do '
+              + 'setor Programação.',
+              'The assistant isn\'t available: the full Recato only exists in individuals\' accounts and in '
+              + 'accounts in the Programming sector.'],
 };
 
 /** O desenho do botão do canto e do painel («Como na Forsnaps», do K3.1, 30/11/2026). A cor do botão vem no anfitrião

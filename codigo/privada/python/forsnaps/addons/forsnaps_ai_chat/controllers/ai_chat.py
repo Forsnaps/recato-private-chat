@@ -10,6 +10,7 @@ import threading
 from contextlib import contextmanager
 from forsnaps.exceptions import ValidationError
 from forsnaps.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
+from forsnaps.tools.pdf import PDFIUM_LOCK
 from .. import documentos
 from .. import ferramenta_anexos
 from .so_no_ecra import CircuitOpen, _OrcamentoEsgotado, _RespostaCancelada, _VISION_PROVIDERS, _anexo_do_utilizador, _brand_name, _chamada_local, _etapa, _guardar_ficheiro_gerado, _logger, _model_fallbacks, _orcamento_de_leitura, _report_progress, _task_model, _tool_append_to_file, _tool_create_file, _verificar_cancelamento, request
@@ -235,37 +236,38 @@ class AiChatController:
     @staticmethod
     def _extract_pdf_text(data_bytes):
         try:
-            from io import BytesIO
-            from pdfminer.high_level import extract_text
+            import pypdfium2 as pdfium
         except ImportError as exc:
-            _logger.error('PDF sem texto: falta o pdfminer no servidor (%s)', exc)
+            _logger.error('PDF sem texto: falta o pypdfium2 no servidor (%s)', exc)
             return ''
+        texts = []
         try:
-            return extract_text(BytesIO(data_bytes)) or ''
+            with PDFIUM_LOCK:
+                pdf = pdfium.PdfDocument(bytes(data_bytes))
+                try:
+                    for index in range(len(pdf)):
+                        page = pdf[index]
+                        try:
+                            textpage = page.get_textpage()
+                            try:
+                                texts.append(textpage.get_text_bounded())
+                            finally:
+                                textpage.close()
+                        finally:
+                            page.close()
+                finally:
+                    pdf.close()
         except Exception as exc:
             _logger.warning('Falha ao extrair texto de PDF: %s', exc)
             return ''
+        return ''.join((text.replace('\r\n', '\n').replace('\r', '\n').replace('\x02', '-\n').replace('\x0c', '\n') + '\x0c' for text in texts))
 
     @classmethod
     def _paginas_do_pdf(cls, data_bytes):
         paginas = cls._extract_pdf_text(data_bytes).split('\x0c')
         if not paginas[-1].strip():
             paginas.pop()
-        if any((p.strip() for p in paginas)):
-            return paginas
-        try:
-            import pypdfium2 as pdfium
-            pdf = pdfium.PdfDocument(data_bytes)
-        except Exception as exc:
-            if isinstance(exc, ImportError):
-                _logger.error('PDF sem texto e sem o pypdfium2 para ler as páginas: %s', exc)
-            else:
-                _logger.warning('PDF sem texto e impossível de abrir para ler as páginas: %s', exc)
-            return []
-        try:
-            return [''] * len(pdf)
-        finally:
-            pdf.close()
+        return paginas
 
     @staticmethod
     def _imagem_em_jpeg(dados):
@@ -546,7 +548,8 @@ class AiChatController:
     def _transcrever_pdf(self, provider_key, api_key, att, paginas, progresso):
         try:
             import pypdfium2 as pdfium
-            pdf = pdfium.PdfDocument(base64.b64decode(att.datas or b''))
+            with PDFIUM_LOCK:
+                pdf = pdfium.PdfDocument(base64.b64decode(att.datas or b''))
         except Exception as exc:
             if isinstance(exc, ImportError):
                 _logger.error('Anexo %s: as páginas digitalizadas não abrem, falta o pypdfium2: %s', att.id, exc)
@@ -566,7 +569,8 @@ class AiChatController:
                 _logger.error('Anexo %s: %s de %s páginas digitalizadas ficaram por ler', att.id, em_falta, len(paginas))
             return lidas
         finally:
-            pdf.close()
+            with PDFIUM_LOCK:
+                pdf.close()
 
     def _transcrever_imagens_do_documento(self, provider_key, api_key, att, indices, progresso):
         try:
@@ -622,23 +626,32 @@ class AiChatController:
             yield lote
 
     def _ler_os_lotes(self, provider_key, api_key, lotes, progresso, guardar=None):
-        if (getattr(_chamada_local, 'orcamento', None) or {}).get('eur_max') is None:
-            return self._lotes_em_simultaneo(provider_key, api_key, lotes, progresso, guardar)
-        lidas = {}
-        for lote in lotes:
-            _verificar_cancelamento()
-            antes = dict(self._token_usage_acc or {}) if guardar else None
-            try:
-                textos = self._transcrever_lote(provider_key, api_key, lote)
-            except _OrcamentoEsgotado as fim:
+        orcamento = getattr(_chamada_local, 'orcamento', None)
+        if (orcamento or {}).get('eur_max') is None:
+            orcamento = None
+        model = _task_model(provider_key, 'vision')
+        try:
+            (lidas, lotes) = self._lotes_em_simultaneo(provider_key, api_key, lotes, progresso, guardar, orcamento)
+            for lote in lotes:
+                _verificar_cancelamento()
+                antes = dict(self._token_usage_acc or {}) if guardar or orcamento is not None else None
+                try:
+                    textos = self._transcrever_lote(provider_key, api_key, lote)
+                except _OrcamentoEsgotado as fim:
+                    if guardar:
+                        guardar(fim.lidas, self._consumo_desde(antes))
+                    raise _OrcamentoEsgotado({**lidas, **fim.lidas})
+                consumo = self._consumo_desde(antes) if antes is not None else None
+                if orcamento is not None:
+                    self._measure_the_batch(orcamento, consumo, model, len(lote))
                 if guardar:
-                    guardar(fim.lidas, self._consumo_desde(antes))
-                raise _OrcamentoEsgotado({**lidas, **fim.lidas})
-            if guardar:
-                guardar(textos, self._consumo_desde(antes))
-            lidas.update(textos)
-            progresso(len(lote))
-        return lidas
+                    guardar(textos, consumo)
+                lidas.update(textos)
+                progresso(len(lote))
+            return lidas
+        finally:
+            if orcamento is not None:
+                orcamento.pop('eur_per_image', None)
 
     def _transcrever_lote(self, provider_key, api_key, lote):
         numeros = [numero for (numero, _imagem) in lote]
