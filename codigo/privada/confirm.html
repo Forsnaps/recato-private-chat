@@ -13,14 +13,14 @@
 <p class="linguas"><a href="confirmar.html" lang="pt-PT" hreflang="pt-PT">Português</a></p>
 
 <h1>Recato private chat: how to check</h1>
-<p>In the private chat, what you write is encrypted on your phone or in your browser and only read inside a verified secure enclave. Recato's server only passes encrypted bytes along — and, for the web searches you confirm, the search phrase. If the screen's code fails, the server also gets a notice with only the type of the error and where it happened in the code, so we can fix it, with nothing from the chat. The chat is not saved: when you close the screen, it is gone.</p>
+<p>In the private chat, what you write is encrypted on your phone or in your browser and only read inside a verified secure enclave. Recato's server only passes encrypted bytes along — and, for the web searches you confirm, the search phrase, with the site or the date it is limited to, the addresses of the pages that are opened and the words to look for in them. If the screen's code fails, the server also gets a notice with only the type of the error and where it happened in the code, so we can fix it, with nothing from the chat. The chat is not saved: when you close the screen, it is gone.</p>
 <p>All of this depends on the screen's code being the published one. In the app and in the extension, that code comes installed with them. On this page, it comes from Recato's server on every visit. So there are three ways to check it.</p>
 
 <h2>1. In the Android app</h2>
 <p>The private chat screen comes inside the app and only changes with a new version in the store. Its files are in the app under <code>assets/privada/</code> and have the published fingerprints.</p>
 
 <h2>2. With the «Recato — Private chat» extension</h2>
-<p>In Chrome, Edge and Firefox, the private chat opens from the copy of the screen that comes inside the extension: the code does not come from the server. And if you open this page with the extension, it checks it: the icon shows a green <strong>✓</strong> if the page is the published one, and a red warning covers the page if it is not.</p>
+<p>In Chrome, Edge and Firefox, the private chat opens from the copy of the screen that comes inside the extension: the code does not come from the server. And if you open this page with the extension, it checks it: the icon shows a <strong>✓</strong> if the page is the published one, and a red warning covers the page if it is not. In Firefox, the extension checks the files that arrived; in Chrome and Edge, the copy of them that the browser kept.</p>
 
 <h2>3. By hand</h2>
 <p>Download each file of this page and compare its SHA-256 fingerprint with the published one, for example:</p>
@@ -40,6 +40,7 @@
 <ul>
 <li>Without the extension or the app, this page cannot prove by itself that it is the published one.</li>
 <li>The extension detects a different page; it cannot stop it from arriving.</li>
+<li>In Chrome and Edge, a dishonest server could show you one page and leave another in the copy the extension checks. To be sure, open the chat from Recato: with the extension, the screen is the one that comes inside it.</li>
 <li>Another extension installed in your browser can read what is on the page.</li>
 </ul>
 </main>

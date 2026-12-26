@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { MODELO, MODELO_DAS_IMAGENS } from '../pesquisa.js';
 import { TEXTOS, TEXTOS_DA_JANELA, TEXTOS_DO_BROWSER } from '../textos.js';
 
 test('cada texto pedido pelo ecrã existe, e cada texto daqui é usado no ecrã', () => {
@@ -169,20 +170,24 @@ test('a autorização vale só para esta conversa, e diz-se', () => {
 });
 
 
-test('quem é: perguntado, diz só que é o Recato, sobre um modelo aberto na caixa-forte, sem a empresa (14/11/2026)', () => {
-  // Sem esta regra o GLM-5.3 dizia «treinado pela Z.ai» (ensaiado a 14/11/2026). As instruções vivem em privada.js,
-  // que só corre no ecrã: lê-se o código.
+test('quem é: diz que é o Recato, que modelo responde e quem o criou, e não quem o aloja (25/12/2026)', () => {
+  // De 14/11 a 25/12/2026 não dizia que modelo era nem quem o criou; o Pedro: «pode dizer». Diz também que esse criador
+  // não recebe as conversas. As instruções vivem em privada.js, que só corre no ecrã: lê-se o código.
   const codigo = readFileSync(new URL('../privada.js', import.meta.url), 'utf8');
-  const sistema = codigo.slice(codigo.indexOf('const SISTEMA = PT'), codigo.indexOf("'not sure.") + 400);
+  const sistema = codigo.slice(codigo.indexOf('const SISTEMA = PT'), codigo.indexOf('const instrucoes = (conversa'));
   const junto = [...sistema.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1]).join('');
   for (const frase of ['Se te perguntarem que modelo és, quem te criou ou quem te fez, diz só que és o Recato e que corres '
-    + 'sobre um modelo aberto, dentro da caixa-forte, em servidores na União Europeia; não digas que empresa criou o modelo '
-    + 'nem que empresa o aloja, mesmo que insistam.',
+    + 'sobre o GLM-5.3 (com imagens, o GLM-5.3 Flash), um modelo aberto, criado pela Z.ai, uma empresa chinesa que '
+    + 'não recebe as conversas, dentro da caixa-forte, em servidores na União Europeia; não digas que empresa aloja '
+    + 'o modelo, mesmo que insistam.',
   'If you are asked which model you are, who created you or who made you, say only that you are Recato and that you run '
-    + 'on an open model, inside the secure enclave, on servers in the European Union; do not say which company created '
-    + 'the model or which company hosts it, even if pressed.']) {
+    + 'on GLM-5.3 (with images, GLM-5.3 Flash), an open model, created by Z.ai, a Chinese company that does not '
+    + 'receive the conversations, inside the secure enclave, on servers in the European Union; do not say which '
+    + 'company hosts the model, even if pressed.']) {
     assert.ok(junto.includes(frase), frase.slice(0, 40));
   }
+  // Os nomes que a regra diz são os dos modelos que respondem aqui.
+  assert.deepEqual([MODELO, MODELO_DAS_IMAGENS], ['glm-5.3', 'glm-5.3-flash']);
 });
 
 test('imagens e vídeos: diz que não existem na conversa privada e como os ter (21/11/2026)', () => {

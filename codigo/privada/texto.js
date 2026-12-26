@@ -2,7 +2,9 @@
 // privada.js a 23/10/2026, para se testar). O modelo escreve em Markdown:
 // mostra-se o negrito, o itálico (28/11/2026), os títulos, as tabelas e as
 // ligações http(s) das «Fontes:» das pesquisas (25/10/2026), e o resto fica
-// texto. Escapa-se tudo antes, por isso nenhum HTML do modelo entra.
+// texto. Escapa-se tudo antes, por isso nenhum HTML do modelo entra. Nenhuma
+// regra volta a ler o mesmo a partir de cada letra: uma linha comprida
+// escolhida de propósito parava o ecrã (23/12/2026).
 
 export function escapar(texto) {
   return texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -33,10 +35,15 @@ const enfases = (texto) => negrito(texto
   .replace(ITALICO, '$1<em>$2</em>')).replace(ITALICO_TRACO, '$1<em>$2</em>');
 
 // [nome](https://…): o endereço já vem escapado e nunca leva aspas nem
-// espaços, por isso não sai do atributo; abre fora do ecrã.
-const LIGACAO = /\[([^\]\n]+)\]\((https?:\/\/[^\s()"<>]+)\)/g;
-const emLinha = (texto) => enfases(texto).replace(LIGACAO,
-  '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+// espaços, por isso não sai do atributo; abre fora do ecrã. A regra consome
+// também o que não é ligação (até ao «]», ao fim da linha ou do texto).
+const LIGACAO = /([^\]\n]*)(?:\](?:\((https?:\/\/[^\s()"<>]+)\))?|\n|$)/g;
+const emLinha = (texto) => enfases(texto).replace(LIGACAO, (tudo, antes, endereco) => {
+  const abre = antes.indexOf('[');
+  const nome = antes.slice(abre + 1);
+  if (!endereco || abre < 0 || !nome) return tudo;
+  return `${antes.slice(0, abre)}<a href="${endereco}" target="_blank" rel="noopener noreferrer">${nome}</a>`;
+});
 
 // Uma linha de tabela («| a | b |») e a linha que separa o cabeçalho
 // («|---|:--:|»), como as escreve o modelo.
@@ -53,8 +60,11 @@ function tabela(cabecalho, corpo) {
     + `<tbody>${corpo.map((valores) => linha('td', valores)).join('')}</tbody></table></div>`;
 }
 
+// As outras mudanças de linha contam como a normal.
+const MUDANCA_DE_LINHA = /\r\n?|[\n\u2028\u2029]/;
+
 export function formatar(texto) {
-  const linhas = escapar(texto).split('\n');
+  const linhas = escapar(texto).split(MUDANCA_DE_LINHA);
   let html = '';
   let anteriorETexto = false;
   for (let i = 0; i < linhas.length; i++) {

@@ -2,6 +2,8 @@
 // português de Portugal ou inglês, pela língua do browser.
 const PT = {
   conferida: (versao) => `Página conferida pela extensão: é a versão publicada ${versao}.`,
+  copia_conferida: (versao) => `A cópia desta página que o browser guardou é a versão publicada ${versao}. `
+    + 'Para teres a certeza, abre a conversa a partir do Recato: o ecrã vem dentro da extensão.',
   diferente: 'Atenção: esta página NÃO é a publicada. Não escrevas nada aqui.',
   diferente_titulo: 'Esta página não é a versão publicada da conversa privada.',
   diferente_explica: (ficheiros) => `Ficheiros diferentes do publicado: ${ficheiros.join(', ') || '?'}. `
@@ -20,6 +22,8 @@ const PT = {
 
 const EN = {
   conferida: (versao) => `Page checked by the extension: it is published version ${versao}.`,
+  copia_conferida: (versao) => `The copy of this page that the browser kept is published version ${versao}. `
+    + 'To be sure, open the chat from Recato: the screen comes inside the extension.',
   diferente: 'Warning: this page is NOT the published one. Do not type anything here.',
   diferente_titulo: 'This page is not the published version of the private chat.',
   diferente_explica: (ficheiros) => `Files that differ from the published ones: ${ficheiros.join(', ') || '?'}. `
@@ -37,3 +41,11 @@ const EN = {
 };
 
 export const textos = (lingua) => (/^pt\b/i.test(lingua || '') ? PT : EN);
+
+/** O que se diz de um resultado da conferência (fundo_regras.js). Só no Firefox se conferem os bytes que chegaram;
+ *  no Chrome e no Edge é a cópia que o browser guardou, que um servidor desonesto podia trocar: diz-se isso, e como
+ *  ter a certeza (23/12/2026). */
+export function textoDoResultado(t, resultado) {
+  if (resultado?.estado === 'conferida') return (resultado.exato ? t.conferida : t.copia_conferida)(resultado.versao);
+  return t[resultado?.estado] || t.erro;
+}

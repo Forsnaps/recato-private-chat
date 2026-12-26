@@ -3,12 +3,13 @@
 # Copiado do chat do Recato (forsnaps_ai_chat/documentos.py) por mobile-recato/scripts/python_do_chat.py, sem os
 # comentários nem as notas internas: não se edita à mão.
 import bisect
+import collections
 import copy
 import csv
 import datetime
-import difflib
 import html as _html
 import io
+import itertools
 import math
 import os
 import re
@@ -20,7 +21,9 @@ import zipfile
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from urllib.parse import urlsplit
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml import OxmlElement as ElementoWord
+from docx.oxml.table import CT_Tbl
 from docx.shared import Mm
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
@@ -39,10 +42,12 @@ from pptx.enum.text import PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement as ElementoPptx
 from pptx.shapes.group import GroupShape
+from pptx.table import _Row as LinhaPptx
 from pptx.text.text import _Paragraph as ParagrafoPptx
 from pptx.text.text import _Run as TrechoPptx
 from pptx.util import Emu, Inches, Pt
 from . import leituras_aos_bocados
+from .texto_comprido import LugaresTomados, diferencas_das_letras, texto_do_titulo
 UNIDADES_POR_BOCADO = 2000
 CELULAS_POR_BOCADO = 5000
 MAX_NOME_BYTES = 255
@@ -53,13 +58,13 @@ TIPOS_LEGADOS = {'doc': 'docx', 'ppt': 'pptx', 'xls': 'xlsx'}
 TIPOS_LEGIVEIS = TIPOS_MODERNOS + tuple(TIPOS_LEGADOS)
 TIPOS_EDITAVEIS = TIPOS_MODERNOS
 FORMATOS_GERAVEIS = ('txt', 'md', 'csv', 'xlsx', 'docx', 'pptx', 'pdf')
-_MIME_PARA_TIPO = {v: k for (k, v) in MIMES.items() if k in TIPOS_LEGIVEIS}
+_MIME_PARA_TIPO = {v: k for k, v in MIMES.items() if k in TIPOS_LEGIVEIS}
 _ASSINATURA_ZIP = b'PK\x03\x04'
 _ASSINATURA_OLE = b'\xd0\xcf\x11\xe0'
 _SOFFICE = shutil.which('soffice') or shutil.which('libreoffice')
 SILENCIO_DO_SOFFICE_S = 60
 _FILTROS_SOFFICE = {'docx': 'docx:MS Word 2007 XML', 'pptx': 'pptx:Impress MS PowerPoint 2007 XML', 'xlsx': 'xlsx:Calc MS Excel 2007 XML', 'doc': 'doc:MS Word 97', 'pdf': 'pdf'}
-_PERFIL_SOFFICE_XCU = '<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseOpenCL" oor:op="fuse"><value>false</value></prop></item>\n<item oor:path="/org.openoffice.Setup/L10N"><prop oor:name="ooSetupSystemLocale" oor:op="fuse"><value>pt-PT</value></prop></item>\n</oor:items>\n'
+_PERFIL_SOFFICE_XCU = '<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseOpenCL" oor:op="fuse"><value>false</value></prop></item>\n<item oor:path="/org.openoffice.Setup/L10N"><prop oor:name="ooSetupSystemLocale" oor:op="fuse"><value>pt-PT</value></prop></item>\n<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>\n<item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item>\n<item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>1</value></prop></item>\n</oor:items>\n'
 MOTIVO_INVALIDO = 'pedido inválido'
 MOTIVO_ID = 'id inexistente'
 MOTIVO_VALOR = 'valor inválido'
@@ -134,8 +139,11 @@ def para_pdf(tipo, dados):
     return pdf
 _DATAS_EMBUTIDAS = {14: 'dd/mm/yyyy', 22: 'dd/mm/yyyy hh:mm'}
 _PEDACOS_DO_FORMATO_RE = re.compile('"[^"]*"|\\[[^\\]]*\\]|[\\\\_*].|/')
+_MAX_DO_FORMATO = 255
 
 def _barra_literal(codigo):
+    if len(codigo) > _MAX_DO_FORMATO:
+        return codigo
     return _PEDACOS_DO_FORMATO_RE.sub(lambda m: '\\/' if m.group(0) == '/' else m.group(0), codigo)
 
 def _datas_com_barra(dados):
@@ -224,12 +232,12 @@ _NS_PML = 'http://schemas.openxmlformats.org/presentationml/2006/main'
 
 def _w(nome):
     return '{%s}%s' % (_NS_W, nome)
-(_W_P, _W_R, _W_TBL, _W_TR, _W_TC) = (_w('p'), _w('r'), _w('tbl'), _w('tr'), _w('tc'))
-(_W_SDT, _W_SDT_PR, _W_SDT_CONTENT) = (_w('sdt'), _w('sdtPr'), _w('sdtContent'))
+_W_P, _W_R, _W_TBL, _W_TR, _W_TC = (_w('p'), _w('r'), _w('tbl'), _w('tr'), _w('tc'))
+_W_SDT, _W_SDT_PR, _W_SDT_CONTENT = (_w('sdt'), _w('sdtPr'), _w('sdtContent'))
 _W_CAIXA = _w('txbxContent')
 _MC_CHOICE = '{%s}Choice' % _NS_MC
 _MC_FALLBACK = '{%s}Fallback' % _NS_MC
-(_A_P, _A_TR, _A_TBL) = ('{%s}p' % _NS_A, '{%s}tr' % _NS_A, '{%s}tbl' % _NS_A)
+_A_P, _A_TR, _A_TBL = ('{%s}p' % _NS_A, '{%s}tr' % _NS_A, '{%s}tbl' % _NS_A)
 _W_INVOLUCROS = frozenset({_w('hyperlink'), _w('fldSimple'), _w('smartTag'), _w('customXml'), _w('ins'), _w('moveTo')})
 _W_CONTEUDO_DE_TEXTO = frozenset((_w(n) for n in ('rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen', 'ptab', 'lastRenderedPageBreak')))
 _W_PRECISAM_DE_PARAGRAFO = frozenset({_W_TC, _W_CAIXA, _w('hdr'), _w('ftr')})
@@ -278,7 +286,7 @@ def _largura_na_grelha(el, propriedades, nome, por_omissao):
         return por_omissao
 
 def _posicoes_nas_tabelas(raiz):
-    (tabelas, linhas, celulas, por_tabela, na_grelha) = ({}, {}, {}, {}, {})
+    tabelas, linhas, celulas, por_tabela, na_grelha = ({}, {}, {}, {}, {})
     for tbl in raiz.iter(_W_TBL):
         if _fora_do_recurso(tbl):
             tabelas[tbl] = len(tabelas) + 1
@@ -299,7 +307,7 @@ def _posicao_docx(el, celulas):
     tc = next(el.iterancestors(_W_TC), None)
     if tc is None or tc not in celulas:
         return None
-    (tabela, linha, coluna) = celulas[tc]
+    tabela, linha, coluna = celulas[tc]
     return {'tabela': tabela, 'linha': linha, 'coluna': coluna}
 _TIPO_DEFINICOES = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings'
 
@@ -317,11 +325,11 @@ def _pares_e_impares_diferentes(doc):
 def _partes_de_cabecalhos_e_rodapes(doc):
     relacionadas = doc.part.related_parts
     pares_e_impares = _pares_e_impares_diferentes(doc)
-    (cabecalhos, rodapes, escondidas, vistas) = ([], [], [], set())
+    cabecalhos, rodapes, escondidas, vistas = ([], [], [], set())
     herdadas = {'headerReference': {}, 'footerReference': {}}
     for seccao in doc.element.body.xpath('./w:p/w:pPr/w:sectPr | ./w:sectPr'):
         primeira_pagina = _ligado(seccao.find(_w('titlePg')))
-        for (etiqueta, raiz, lista) in (('headerReference', _w('hdr'), cabecalhos), ('footerReference', _w('ftr'), rodapes)):
+        for etiqueta, raiz, lista in (('headerReference', _w('hdr'), cabecalhos), ('footerReference', _w('ftr'), rodapes)):
             proprias = {}
             for ref in seccao.findall(_w(etiqueta)):
                 proprias.setdefault(ref.get(_w('type')) or 'default', ref.get('{%s}id' % _NS_REL_DOC))
@@ -350,13 +358,13 @@ def _separar_trechos_mistos(raiz):
             continue
         formato = r.find(_W_RPR)
         grupos = []
-        for (filho, texto) in zip(filhos, de_texto):
+        for filho, texto in zip(filhos, de_texto):
             if grupos and grupos[-1][0] == texto:
                 grupos[-1][1].append(filho)
             else:
                 grupos.append((texto, [filho]))
         anterior = r
-        for (_texto, membros) in grupos[1:]:
+        for _texto, membros in grupos[1:]:
             novo = ElementoWord('w:r')
             if formato is not None:
                 novo.append(copy.deepcopy(formato))
@@ -375,7 +383,7 @@ def _unidades_docx(doc):
             n += 1
             unidades.append(_Unidade(f'{prefixo}{n}', Paragraph(el, pai), onde, _posicao_docx(el, celulas)))
         return n
-    (cabecalhos, rodapes, _escondidas) = _partes_de_cabecalhos_e_rodapes(doc)
+    cabecalhos, rodapes, _escondidas = _partes_de_cabecalhos_e_rodapes(doc)
     n = 0
     for parte in cabecalhos:
         n = juntar(parte.element, _PaiDaParte(parte), 'c', ONDE_CABECALHO, n)
@@ -415,7 +423,7 @@ def _distribuir(textos, novo):
     if not textos:
         return []
     antigo = ''.join(textos)
-    (inicios, pos) = ([], 0)
+    inicios, pos = ([], 0)
     for t in textos:
         inicios.append(pos)
         pos += len(t)
@@ -423,7 +431,7 @@ def _distribuir(textos, novo):
     def dono(i):
         return max(0, min(bisect.bisect_right(inicios, i) - 1, len(textos) - 1))
     partes = [[] for _ in textos]
-    for (tag, i1, i2, j1, j2) in difflib.SequenceMatcher(None, antigo, novo, autojunk=False).get_opcodes():
+    for tag, i1, i2, j1, j2 in diferencas_das_letras(antigo, novo):
         if tag == 'equal':
             k = i1
             while k < i2:
@@ -437,7 +445,7 @@ def _distribuir(textos, novo):
 
 def _trocar_por_posicao(textos, trocas):
     antigo = ''.join(textos)
-    (inicios, pos) = ([], 0)
+    inicios, pos = ([], 0)
     for t in textos:
         inicios.append(pos)
         pos += len(t)
@@ -453,7 +461,7 @@ def _trocar_por_posicao(textos, trocas):
             partes[k].append(antigo[de:fim])
             de = fim
     cursor = 0
-    for (inicio, fim, novo) in trocas:
+    for inicio, fim, novo in trocas:
         copiar(cursor, inicio)
         partes[dono(inicio)].append(novo)
         cursor = fim
@@ -461,8 +469,8 @@ def _trocar_por_posicao(textos, trocas):
     return [''.join(p) for p in partes]
 
 def _aplicar_trocas(texto, trocas):
-    (partes, cursor) = ([], 0)
-    for (inicio, fim, novo) in trocas:
+    partes, cursor = ([], 0)
+    for inicio, fim, novo in trocas:
         partes.append(texto[cursor:inicio])
         partes.append(novo)
         cursor = fim
@@ -478,7 +486,7 @@ def _formas_pptx(formas):
 
 def _unidades_pptx(prs):
     unidades = []
-    for (numero, slide) in enumerate(prs.slides, start=1):
+    for numero, slide in enumerate(prs.slides, start=1):
         tabelas = 0
         for forma in _formas_pptx(slide.shapes):
             if forma.has_text_frame:
@@ -486,14 +494,15 @@ def _unidades_pptx(prs):
                     unidades.append(_Unidade(f'p{len(unidades) + 1}', p, diapositivo=numero))
             elif getattr(forma, 'has_table', False) and forma.has_table:
                 tabelas += 1
-                for (linha, fila) in enumerate(forma.table.rows, start=1):
-                    for (coluna, celula) in enumerate(fila.cells, start=1):
+                filas = forma.table.rows
+                for linha, tr in enumerate(forma.table._tbl.tr_lst, start=1):
+                    for coluna, celula in enumerate(LinhaPptx(tr, filas).cells, start=1):
                         posicao = {'tabela': tabelas, 'linha': linha, 'coluna': coluna}
                         for p in celula.text_frame.paragraphs:
                             unidades.append(_Unidade(f'p{len(unidades) + 1}', p, posicao=posicao, diapositivo=numero))
     return unidades
-(_A_R, _A_BR, _A_FLD) = ('{%s}r' % _NS_A, '{%s}br' % _NS_A, '{%s}fld' % _NS_A)
-(_A_T, _A_RPR, _A_TC) = ('{%s}t' % _NS_A, '{%s}rPr' % _NS_A, '{%s}tc' % _NS_A)
+_A_R, _A_BR, _A_FLD = ('{%s}r' % _NS_A, '{%s}br' % _NS_A, '{%s}fld' % _NS_A)
+_A_T, _A_RPR, _A_TC = ('{%s}t' % _NS_A, '{%s}rPr' % _NS_A, '{%s}tc' % _NS_A)
 
 def _trechos_pptx(p):
     saida = []
@@ -506,17 +515,17 @@ def _trechos_pptx(p):
     return saida
 
 def _texto_paragrafo_pptx(p):
-    return ''.join((texto for (_el, texto) in _trechos_pptx(p)))
+    return ''.join((texto for _el, texto in _trechos_pptx(p)))
 
 def extrair_texto(tipo, dados, max_chars):
     if tipo in TIPOS_LEGADOS and (tipo != 'xls' or conversao_disponivel()):
-        (tipo, dados) = _modernizar(tipo, dados)
+        tipo, dados = _modernizar(tipo, dados)
     if tipo == 'docx':
         from . import revisoes
         texto = revisoes.texto_docx(Document(io.BytesIO(dados)))
     elif tipo == 'pptx':
         prs = Presentation(io.BytesIO(dados))
-        (linhas, atual) = ([], None)
+        linhas, atual = ([], None)
         for u in _unidades_pptx(prs):
             if u.diapositivo != atual:
                 linhas.append(f'--- Diapositivo {u.diapositivo} ---')
@@ -548,7 +557,7 @@ def imagens_e_pequenas_do_documento(tipo, dados):
     if tipo in TIPOS_LEGADOS:
         if not conversao_disponivel():
             return ([], 0)
-        (tipo, dados) = _modernizar(tipo, dados)
+        tipo, dados = _modernizar(tipo, dados)
     pasta = _PASTA_DAS_IMAGENS.get(tipo)
     if not pasta:
         return ([], 0)
@@ -559,12 +568,12 @@ def imagens_e_pequenas_do_documento(tipo, dados):
         return ([], 0)
     nomes = [n for n in arquivo.namelist() if n.startswith(pasta) and n.lower().endswith(_IMAGENS_RASTER)]
     nomes.sort(key=lambda n: [int(p) if p.isdigit() else p for p in re.split('(\\d+)', n)])
-    (imagens, pequenas) = ([], 0)
+    imagens, pequenas = ([], 0)
     for nome in nomes:
         conteudo = arquivo.read(nome)
         try:
             with Image.open(io.BytesIO(conteudo)) as imagem:
-                (largura, altura) = imagem.size
+                largura, altura = imagem.size
         except Exception:
             continue
         if min(largura, altura) >= IMAGEM_MIN_LADO and largura * altura >= IMAGEM_MIN_PIXEIS:
@@ -579,7 +588,7 @@ def _valores_ou_formulas(ws, formulas):
 
 def _texto_folhas(folhas):
     linhas = []
-    for (titulo, filas) in folhas:
+    for titulo, filas in folhas:
         linhas.append(f'=== Folha: {titulo} ===')
         for fila in filas:
             valores = [_texto_da_celula(v) for v in fila]
@@ -599,7 +608,7 @@ def _texto_da_celula(v):
     return str(v)
 
 def estrutura(tipo, dados):
-    (tipo, dados) = _modernizar(tipo, dados)
+    tipo, dados = _modernizar(tipo, dados)
     if tipo == 'docx':
         from . import revisoes
         return revisoes.estrutura_docx(Document(io.BytesIO(dados)))
@@ -643,7 +652,7 @@ def desde_da_estrutura(valor):
 
 def bocado_da_estrutura(tipo, unidades, desde, como_pedir):
     tamanho = CELULAS_POR_BOCADO if tipo_moderno(tipo) == 'xlsx' else UNIDADES_POR_BOCADO
-    (fatia, seguinte) = leituras_aos_bocados.bocado(unidades, desde, tamanho)
+    fatia, seguinte = leituras_aos_bocados.bocado(unidades, desde, tamanho)
     if not desde and seguinte is None:
         return (fatia, {})
     total = len(unidades)
@@ -684,15 +693,15 @@ def _valor_json(v):
 def editar(tipo, dados, edicoes, revisao=None, autor=''):
     if not isinstance(edicoes, list) or not edicoes:
         raise ValueError('sem edições')
-    (tipo, dados) = _modernizar(tipo, dados)
+    tipo, dados = _modernizar(tipo, dados)
     if tipo == 'docx':
         from . import revisoes
         doc = Document(io.BytesIO(dados))
-        (aplicadas, ignoradas) = revisoes.editar_docx(doc, edicoes, revisao, autor)
+        aplicadas, ignoradas = revisoes.editar_docx(doc, edicoes, revisao, autor)
         return (_bytes(doc), aplicadas, ignoradas)
     if tipo == 'pptx':
         prs = Presentation(io.BytesIO(dados))
-        (aplicadas, ignoradas) = _editar_unidades(_unidades_pptx(prs), edicoes, _reescrever_pptx, _apagar_pptx)
+        aplicadas, ignoradas = _editar_unidades(_unidades_pptx(prs), edicoes, _reescrever_pptx, _apagar_pptx)
         return (_bytes(prs), aplicadas, ignoradas)
     if tipo == 'xlsx':
         return _editar_xlsx_no_pacote(dados, edicoes)
@@ -719,40 +728,76 @@ def _folhas_do_pacote(zf):
         saida[folha.get('name')] = caminho
     return saida
 
-def _escrever_celula_xml(raiz, ref, valor, formulas_apagadas):
+def _numero_da_linha(fila):
+    numero = fila.get('r') or ''
+    return int(numero) if numero.isdigit() else 0
+
+def _coluna_da_celula(c):
+    letras = re.match('[A-Z]*', c.get('r') or '').group()
+    return _indice_coluna(letras)
+
+class _PorNumero:
+
+    def __init__(self, pai, tag, numero_de):
+        self.pai, self.tag = (pai, tag)
+        self.elementos = pai.findall(tag)
+        self.numeros = [numero_de(el) for el in self.elementos]
+        self.maiores = list(itertools.accumulate(self.numeros, max))
+
+    def achar(self, numero):
+        i = bisect.bisect_left(self.maiores, numero)
+        ha = i < len(self.numeros) and self.numeros[i] == numero
+        return (self.elementos[i] if ha else None, i)
+
+    def abrir(self, numero, ref):
+        el, i = self.achar(numero)
+        if el is None:
+            el = etree.Element(self.tag, r=ref)
+            if i < len(self.elementos):
+                self.elementos[i].addprevious(el)
+            else:
+                self.pai.append(el)
+            self.elementos.insert(i, el)
+            self.numeros.insert(i, numero)
+            self.maiores.insert(i, numero)
+        return el
+
+class _FolhaXml:
+
+    def __init__(self, raiz):
+        self.raiz = raiz
+        self._linhas = None
+        self._celulas = {}
+
+    def _filas(self):
+        if self._linhas is None:
+            tag = '{%s}sheetData' % _NS_SS
+            dados = self.raiz.find(tag)
+            if dados is None:
+                dados = etree.SubElement(self.raiz, tag)
+            self._linhas = _PorNumero(dados, '{%s}row' % _NS_SS, _numero_da_linha)
+        return self._linhas
+
+    def _da_linha(self, linha, fila):
+        if linha not in self._celulas:
+            self._celulas[linha] = _PorNumero(fila, '{%s}c' % _NS_SS, _coluna_da_celula)
+        return self._celulas[linha]
+
+    def ler(self, ref):
+        coluna, linha = _intervalo(ref)[0]
+        fila, _i = self._filas().achar(linha)
+        return self._da_linha(linha, fila).achar(coluna)[0] if fila is not None else None
+
+    def abrir(self, ref):
+        coluna, linha = _intervalo(ref)[0]
+        fila = self._filas().abrir(linha, str(linha))
+        return self._da_linha(linha, fila).abrir(coluna, ref)
+
+def _escrever_celula_xml(folha, ref, valor, formulas_apagadas):
     ns = '{%s}' % _NS_SS
-    (col, lin) = _REF_RE.match(ref).groups()
-    lin = int(lin)
-    dados = raiz.find(ns + 'sheetData')
-    if dados is None:
-        dados = etree.SubElement(raiz, ns + 'sheetData')
-    (fila, posicao) = (None, None)
-    for (idx, r) in enumerate(dados.findall(ns + 'row')):
-        numero = int(r.get('r') or 0)
-        if numero == lin:
-            fila = r
-            break
-        if numero > lin:
-            posicao = idx
-            break
-    if fila is None:
-        fila = etree.Element(ns + 'row', r=str(lin))
-        dados.insert(posicao, fila) if posicao is not None else dados.append(fila)
-    (celula, pos_c) = (None, None)
-    for (idx, c) in enumerate(fila.findall(ns + 'c')):
-        referencia = c.get('r') or ''
-        if referencia == ref:
-            celula = c
-            break
-        m = re.match('^([A-Z]+)', referencia)
-        if m and _indice_coluna(m.group(1)) > _indice_coluna(col):
-            pos_c = idx
-            break
-    if celula is None:
-        celula = etree.Element(ns + 'c', r=ref)
-        fila.insert(pos_c, celula) if pos_c is not None else fila.append(celula)
+    celula = folha.abrir(ref)
     if celula.find(ns + 'f') is not None:
-        formulas_apagadas.append(ref)
+        formulas_apagadas.add(ref)
     for filho in list(celula):
         celula.remove(filho)
     celula.attrib.pop('t', None)
@@ -785,12 +830,12 @@ def _alargar_dimensao(raiz, refs):
         if m:
             cantos.append((_indice_coluna(m.group(1)), int(m.group(2))))
     for ref in refs:
-        (col, lin) = _REF_RE.match(ref).groups()
+        col, lin = _REF_RE.match(ref).groups()
         cantos.append((_indice_coluna(col), int(lin)))
     if not cantos:
         return
-    (c1, l1) = (min((c for (c, _l) in cantos)), min((l for (_c, l) in cantos)))
-    (c2, l2) = (max((c for (c, _l) in cantos)), max((l for (_c, l) in cantos)))
+    c1, l1 = (min((c for c, _l in cantos)), min((l for _c, l in cantos)))
+    c2, l2 = (max((c for c, _l in cantos)), max((l for _c, l in cantos)))
     dim.set('ref', f'{get_column_letter(c1)}{l1}:{get_column_letter(c2)}{l2}')
 
 def _calcular_ao_abrir(xml_livro):
@@ -817,12 +862,8 @@ def _intervalo(ref):
     return (cantos[0], cantos[-1]) if len(cantos) in (1, 2) else None
 
 def _dentro(celula, zona):
-    ((coluna, linha), ((coluna1, linha1), (coluna2, linha2))) = (celula, zona)
+    (coluna, linha), ((coluna1, linha1), (coluna2, linha2)) = (celula, zona)
     return coluna1 <= coluna <= coluna2 and linha1 <= linha <= linha2
-
-def _no_intervalo(ref, intervalo):
-    (celula, zona) = (_intervalo(ref), _intervalo(intervalo))
-    return bool(celula and zona) and _dentro(celula[0], zona)
 
 def _tirar_valor_guardado(c, ns):
     v = c.find(ns + 'v')
@@ -855,26 +896,59 @@ def _com_valores_guardados(dados, valores):
             z.writestr(item, _xml(raiz) if item.filename == caminho else entrada.read(item.filename))
     return saida.getvalue()
 
+class _ColunasTapadas:
+
+    def __init__(self):
+        self._somas = [0] * (1 << 15)
+        self.abertas = 0
+
+    def _somar(self, coluna, quanto):
+        while coluna < len(self._somas):
+            self._somas[coluna] += quanto
+            coluna += coluna & -coluna
+
+    def mudar(self, zona, quanto):
+        (de, _linha), (ate, _ultima) = zona
+        self.abertas += quanto
+        self._somar(de, quanto)
+        self._somar(ate + 1, -quanto)
+
+    def __contains__(self, coluna):
+        total = 0
+        while coluna:
+            total += self._somas[coluna]
+            coluna &= coluna - 1
+        return total > 0
+
 def _tirar_valores_guardados(raiz):
     ns = '{%s}' % _NS_SS
-    (mudou, zonas) = (False, [])
+    mudou, zonas = (False, [])
     for c in raiz.iter(ns + 'c'):
         formula = c.find(ns + 'f')
         if formula is None:
             continue
         if formula.get('t') == 'array':
             zona = _intervalo(formula.get('ref'))
-            if zona and zona[0] != zona[1]:
+            if zona and zona[0] != zona[1] and _dentro(zona[0], zona):
                 zonas.append(zona)
         mudou = _tirar_valor_guardado(c, ns) or mudou
     if not zonas:
         return mudou
-    for c in raiz.iter(ns + 'c'):
-        if c.find(ns + 'f') is not None:
+    por_abrir = sorted(zonas, key=lambda zona: zona[0][1], reverse=True)
+    por_fechar = sorted(zonas, key=lambda zona: zona[1][1], reverse=True)
+    tapadas = _ColunasTapadas()
+    for fila in sorted(raiz.iter(ns + 'row'), key=_numero_da_linha):
+        linha = _numero_da_linha(fila)
+        while por_abrir and por_abrir[-1][0][1] <= linha:
+            tapadas.mudar(por_abrir.pop(), 1)
+        while por_fechar and por_fechar[-1][1][1] < linha:
+            tapadas.mudar(por_fechar.pop(), -1)
+        if not tapadas.abertas:
             continue
-        celula = _intervalo(c.get('r'))
-        if celula and any((_dentro(celula[0], zona) for zona in zonas)):
-            mudou = _tirar_valor_guardado(c, ns) or mudou
+        for c in fila.iter(ns + 'c'):
+            celula = _intervalo(c.get('r')) if c.find(ns + 'f') is None else None
+            if celula and celula[0][0] in tapadas:
+                mudou = _tirar_valor_guardado(c, ns) or mudou
     return mudou
 
 def _caminho_dos_partilhados(zf):
@@ -893,7 +967,7 @@ def _esvaziar_textos_sem_uso(zf, raizes):
                 usados.add(int(v.text.strip()))
     tabela = etree.fromstring(zf.read(caminho))
     mudou = False
-    for (i, si) in enumerate(tabela.findall(ns + 'si')):
+    for i, si in enumerate(tabela.findall(ns + 'si')):
         if i in usados or (len(si) == 1 and si[0].tag == ns + 't' and (not si[0].text)):
             continue
         for filho in list(si):
@@ -905,27 +979,39 @@ def _esvaziar_textos_sem_uso(zf, raizes):
 def _acertar_ligacoes_xlsx(zf, caminho, raiz, escritas, preenchimento):
     ns = '{%s}' % _NS_SS
     bloco = raiz.find(ns + 'hyperlinks')
-    (pasta, nome) = caminho.rsplit('/', 1)
+    pasta, nome = caminho.rsplit('/', 1)
     caminho_rels = f'{pasta}/_rels/{nome}.rels'
     if bloco is None or caminho_rels not in zf.namelist():
         return {}
     rels = etree.fromstring(zf.read(caminho_rels))
     por_id = {r.get('Id'): r for r in rels}
+    usos = collections.Counter(_TODOS_OS_R_ID(raiz))
+    de_celula, de_zona = ({}, [])
+    for ligacao in bloco.findall(ns + 'hyperlink'):
+        zona = _intervalo(ligacao.get('ref'))
+        if zona and zona[0] == zona[1]:
+            de_celula.setdefault(zona[0], []).append(ligacao)
+        elif zona:
+            de_zona.append((zona, ligacao))
     pares = (preenchimento or {}).get('pares') or {}
     mudou = False
-    for (folha, celula, antes, valor) in escritas:
+    for folha, celula, antes, valor in escritas:
         antes = '' if antes is None else antes if isinstance(antes, str) else _texto_da_celula(antes)
         depois = '' if valor is None else valor if isinstance(valor, str) else _texto_da_celula(valor)
         if antes == depois:
             continue
-        for ligacao in [x for x in bloco.findall(ns + 'hyperlink') if _no_intervalo(celula, x.get('ref'))]:
+        onde = _intervalo(celula)[0]
+        for ligacao in de_celula.get(onde, []) + [x for zona, x in de_zona if _dentro(onde, zona)]:
+            if ligacao.getparent() is None:
+                continue
             rid = ligacao.get(_R_ID)
             rel = por_id.get(rid) if rid else None
             if rel is None or rel.get('TargetMode') != 'External':
                 continue
-            (acao, destino) = _destino_da_ligacao(rel.get('Target'), antes, depois, pares.get((folha, celula), ()), preenchimento is not None)
+            acao, destino = _destino_da_ligacao(rel.get('Target'), antes, depois, pares.get((folha, celula), ()), preenchimento is not None)
             if acao == _TROCAR_LIGACAO:
-                if _referencias(raiz, rid) > 1:
+                if usos[rid] > 1:
+                    usos[rid] -= 1
                     n = len(por_id) + 1
                     while f'rId{n}' in por_id:
                         n += 1
@@ -933,13 +1019,15 @@ def _acertar_ligacoes_xlsx(zf, caminho, raiz, escritas, preenchimento):
                     rel.set('Id', f'rId{n}')
                     rels.append(rel)
                     por_id[f'rId{n}'] = rel
+                    usos[f'rId{n}'] = 1
                     ligacao.set(_R_ID, f'rId{n}')
                 rel.set('Target', destino)
                 if ligacao.get('display') is not None:
                     ligacao.set('display', depois[:MAX_TEXTO_CELULA])
             elif acao == _SOLTAR_LIGACAO:
                 bloco.remove(ligacao)
-                if _referencias(raiz, rid) == 0:
+                usos[rid] -= 1
+                if not usos[rid]:
                     rels.remove(rel)
                     por_id.pop(rid, None)
             else:
@@ -975,7 +1063,7 @@ def _editar_xlsx_no_pacote(dados, edicoes, preenchimento=None):
     entrada = zipfile.ZipFile(io.BytesIO(dados))
     nomes = set(entrada.namelist())
     folhas = _folhas_do_pacote(entrada)
-    (por_folha, aplicadas, ignoradas) = ({}, [], [])
+    por_folha, aplicadas, ignoradas = ({}, [], [])
     for e in edicoes:
         caminho = folhas.get(e.get('folha'))
         valor = e.get('valor')
@@ -984,15 +1072,16 @@ def _editar_xlsx_no_pacote(dados, edicoes, preenchimento=None):
             continue
         por_folha.setdefault(caminho, []).append(e)
         aplicadas.append(e)
-    (alterados, formulas_apagadas, apagar, raizes, cache) = ({}, [], set(), {}, {})
-    for (caminho, lista) in por_folha.items():
+    alterados, formulas_apagadas, apagar, raizes, cache = ({}, set(), set(), {}, {})
+    for caminho, lista in por_folha.items():
         raiz = etree.fromstring(entrada.read(caminho))
+        folha = _FolhaXml(raiz)
         com_ligacoes = raiz.find('{%s}hyperlinks' % _NS_SS) is not None
         escritas = []
         for e in lista:
             valor = None if e['valor'] == '' else e['valor']
-            antes = _conteudo_da_celula(_celula_do_xml(raiz, e['celula']), entrada, cache)[0] if com_ligacoes else None
-            if _escrever_celula_xml(raiz, e['celula'], valor, formulas_apagadas):
+            antes = _conteudo_da_celula(folha.ler(e['celula']), entrada, cache)[0] if com_ligacoes else None
+            if _escrever_celula_xml(folha, e['celula'], valor, formulas_apagadas):
                 ignoradas.append({'folha': e['folha'], 'celula': e['celula'], 'motivo': MOTIVO_CORTADO})
             escritas.append((e['folha'], e['celula'], antes, valor))
         _alargar_dimensao(raiz, [e['celula'] for e in lista])
@@ -1006,7 +1095,7 @@ def _editar_xlsx_no_pacote(dados, edicoes, preenchimento=None):
         for caminho in folhas.values():
             if caminho in nomes and caminho not in raizes:
                 raizes[caminho] = etree.fromstring(entrada.read(caminho))
-        for (caminho, raiz) in raizes.items():
+        for caminho, raiz in raizes.items():
             if _tirar_valores_guardados(raiz) or caminho in por_folha:
                 alterados[caminho] = _xml(raiz)
         alterados.update(_esvaziar_textos_sem_uso(entrada, raizes.values()))
@@ -1045,7 +1134,7 @@ def _celula_valida(celula):
 
 def _editar_unidades(unidades, edicoes, reescrever, apagar):
     por_id = {u.id: u for u in unidades}
-    (aplicadas, ignoradas, a_apagar) = ([], [], [])
+    aplicadas, ignoradas, a_apagar = ([], [], [])
     for e in edicoes:
         u = por_id.get(_normalizar_id(e.get('id'))) if isinstance(e, dict) else None
         if u is None:
@@ -1067,7 +1156,7 @@ _TIPO_LIGACAO = 'http://schemas.openxmlformats.org/officeDocument/2006/relations
 _TIPO_ESTILOS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles'
 _EMAIL_RE = re.compile('^[^@\\s<>"]+@[^@\\s<>"]+\\.[^@\\s<>".]+$')
 _MIN_ORIGINAL_NA_LIGACAO = 3
-(_TROCAR_LIGACAO, _SOLTAR_LIGACAO) = ('trocar', 'soltar')
+_TROCAR_LIGACAO, _SOLTAR_LIGACAO = ('trocar', 'soltar')
 
 def _endereco_valido(destino):
     if not destino or len(destino) > 2000 or any((ch.isspace() or ch in '<>"' for ch in destino)):
@@ -1081,21 +1170,12 @@ def _endereco_valido(destino):
 
 def _trocar_no_endereco(alvo, pares):
     baixo = alvo.lower()
-    trocas = []
-    for (original, novo) in sorted(pares, key=lambda x: -len(x[0])):
-        procura = original.lower()
-        i = baixo.find(procura)
-        while i >= 0:
-            fim = i + len(procura)
-            if all((fim <= a or b <= i for (a, b, _n) in trocas)):
-                trocas.append((i, fim, novo))
-                i = baixo.find(procura, fim)
-            else:
-                i = baixo.find(procura, i + 1)
+    tomados = LugaresTomados(len(baixo))
+    trocas = [(inicio, fim, novo) for original, novo in sorted(pares, key=lambda x: -len(x[0])) for inicio, fim in tomados.tomar(baixo, original.lower())]
     return _aplicar_trocas(alvo, sorted(trocas, key=lambda t: t[0])) if trocas else None
 
 def _destino_da_ligacao(alvo, antes, depois, pares, ao_preencher):
-    (antes, depois) = (antes.strip(), depois.strip())
+    antes, depois = (antes.strip(), depois.strip())
     if not depois:
         return (_SOLTAR_LIGACAO, None)
     if not ao_preencher and antes and (antes in depois):
@@ -1103,7 +1183,7 @@ def _destino_da_ligacao(alvo, antes, depois, pares, ao_preencher):
     alvo = alvo or ''
     novo_alvo = _trocar_no_endereco(alvo, [(antes, depois)]) if len(antes) >= _MIN_ORIGINAL_NA_LIGACAO else None
     if novo_alvo is None:
-        dentro = [(o, n) for (o, n) in pares if len(o) >= _MIN_ORIGINAL_NA_LIGACAO and o in antes]
+        dentro = [(o, n) for o, n in pares if len(o) >= _MIN_ORIGINAL_NA_LIGACAO and o in antes]
         novo_alvo = _trocar_no_endereco(alvo, dentro) if dentro else None
     if novo_alvo is not None:
         return (_TROCAR_LIGACAO, novo_alvo) if _endereco_valido(novo_alvo) else (_SOLTAR_LIGACAO, None)
@@ -1126,7 +1206,7 @@ def _largar_ligacoes_sem_uso(parte):
     if raiz is None:
         return
     usadas = set(_TODOS_OS_R_ID(raiz))
-    for (rid, rel) in list(parte.rels.items()):
+    for rid, rel in list(parte.rels.items()):
         if rel.is_external and rel.reltype == _TIPO_LIGACAO and (rid not in usadas):
             parte.rels.pop(rid)
 _W_CAMPO_SIMPLES = _w('fldSimple')
@@ -1163,7 +1243,7 @@ def _mudar_docx(p, novos_de, final, ao_preencher=False, pares=(), manter_campos=
     ligacoes = _ligacoes_docx(trechos)
     em_campos = _trechos_em_campos(p._p) if manter_campos else set()
     mudados = []
-    for (run, novo) in zip(trechos, novos_de([r.text for r in trechos])):
+    for run, novo in zip(trechos, novos_de([r.text for r in trechos])):
         if run.text == novo or id(run._r) in em_campos:
             continue
         run.text = novo
@@ -1191,18 +1271,18 @@ def _ligacoes_docx(trechos):
         ligacao = next(run._r.iterancestors(_W_LIGACAO), None)
         if ligacao is not None and ligacao.get(_R_ID):
             por_ligacao.setdefault(ligacao, []).append(run)
-    return [(ligacao, runs, ''.join((r.text for r in runs))) for (ligacao, runs) in por_ligacao.items()]
+    return [(ligacao, runs, ''.join((r.text for r in runs))) for ligacao, runs in por_ligacao.items()]
 
 def _acertar_ligacoes_docx(p, ligacoes, ao_preencher, pares):
-    for (ligacao, runs, antes) in ligacoes:
+    for ligacao, runs, antes in ligacoes:
         depois = ''.join((r.text for r in runs))
         if depois == antes:
             continue
-        (parte, rid) = (p.part, ligacao.get(_R_ID))
+        parte, rid = (p.part, ligacao.get(_R_ID))
         rel = parte.rels.get(rid)
         if rel is None or not rel.is_external:
             continue
-        (acao, destino) = _destino_da_ligacao(rel.target_ref, antes, depois, pares, ao_preencher)
+        acao, destino = _destino_da_ligacao(rel.target_ref, antes, depois, pares, ao_preencher)
         if acao == _TROCAR_LIGACAO:
             ligacao.set(_R_ID, parte.relate_to(destino, _TIPO_LIGACAO, is_external=True))
         elif acao == _SOLTAR_LIGACAO:
@@ -1243,7 +1323,7 @@ def _tirar(el):
         pai.remove(el)
 
 def _campos_complexos(p_el):
-    (abertos, fechados) = ([], [])
+    abertos, fechados = ([], [])
     for r in p_el.iter(_W_R):
         if next(r.iterancestors(_W_P), None) is not p_el:
             continue
@@ -1286,12 +1366,12 @@ def _espelho_no_recurso(el):
     recurso = alternativa.find(_MC_FALLBACK) if alternativa is not None else None
     if recurso is None:
         return None
-    (caixas, caixas_recurso) = (list(escolha.iter(_W_CAIXA)), list(recurso.iter(_W_CAIXA)))
-    i = next((k for (k, c) in enumerate(caixas) if c is caixa), len(caixas))
+    caixas, caixas_recurso = (list(escolha.iter(_W_CAIXA)), list(recurso.iter(_W_CAIXA)))
+    i = next((k for k, c in enumerate(caixas) if c is caixa), len(caixas))
     if i >= len(caixas_recurso):
         return None
-    (paragrafos, paragrafos_recurso) = (list(caixa.iter(_W_P)), list(caixas_recurso[i].iter(_W_P)))
-    j = next((k for (k, x) in enumerate(paragrafos) if x is el), len(paragrafos))
+    paragrafos, paragrafos_recurso = (list(caixa.iter(_W_P)), list(caixas_recurso[i].iter(_W_P)))
+    j = next((k for k, x in enumerate(paragrafos) if x is el), len(paragrafos))
     return paragrafos_recurso[j] if j < len(paragrafos_recurso) else None
 
 def _reescrever_docx(p, texto, ao_preencher=False, manter_campos=False):
@@ -1302,7 +1382,7 @@ def _reescrever_docx(p, texto, ao_preencher=False, manter_campos=False):
 
 def _trocar_docx(p, texto, trocas):
     final = _aplicar_trocas(texto, trocas)
-    pares = [(texto[inicio:fim], novo) for (inicio, fim, novo) in trocas]
+    pares = [(texto[inicio:fim], novo) for inicio, fim, novo in trocas]
     _mudar_docx(p, lambda textos: _trocar_por_posicao(textos, trocas), final, True, pares)
     espelho = _espelho_no_recurso(p._p)
     if espelho is not None:
@@ -1324,45 +1404,44 @@ def _esvaziar_ou_remover_docx(p):
 
 def _apagar_docx(paragrafos):
     planos = [(p, _espelho_no_recurso(p._p)) for p in paragrafos]
-    for (p, espelho) in planos:
+    for p, espelho in planos:
         _esvaziar_ou_remover_docx(p)
         if espelho is not None:
             _esvaziar_ou_remover_docx(Paragraph(espelho, p._parent))
 
 def _mudar_pptx(p, novos_de, final, ao_preencher=False, pares=()):
     trechos = _trechos_pptx(p)
-    if not any((el.tag == _A_R for (el, _t) in trechos)):
+    if not any((el.tag == _A_R for el, _t in trechos)):
         p.text = final
         return
-    novos = list(novos_de([texto for (_el, texto) in trechos]))
+    novos = list(novos_de([texto for _el, texto in trechos]))
     trocados = {}
-    for (i, (el, antigo)) in enumerate(trechos):
+    for i, (el, antigo) in enumerate(trechos):
         if el.tag == _A_FLD and novos[i] != antigo:
             trocados[i] = _campo_para_trecho_pptx(el)
-    de_trecho = [i for (i, (el, _t)) in enumerate(trechos) if el.tag == _A_R or i in trocados]
-    (inicios, fins) = ({}, {})
+    de_trecho = [i for i, (el, _t) in enumerate(trechos) if el.tag == _A_R or i in trocados]
+    inicios, fins = ({}, {})
 
     def passar(i, texto, para_tras):
         if not texto:
             return
-        vizinhos = [j for j in de_trecho if (j < i if para_tras else j > i)]
-        if not vizinhos:
+        k = bisect.bisect_left(de_trecho, i)
+        if k == (0 if para_tras else len(de_trecho)):
             para_tras = not para_tras
-            vizinhos = [j for j in de_trecho if (j < i if para_tras else j > i)]
-        j = max(vizinhos) if para_tras else min(vizinhos)
+        j = de_trecho[k - 1 if para_tras else k]
         (fins if para_tras else inicios).setdefault(j, []).append(texto)
-    for (i, (el, _antigo)) in enumerate(trechos):
+    for i, (el, _antigo) in enumerate(trechos):
         if el.tag != _A_BR or novos[i] == '\n':
             continue
         if '\n' in novos[i]:
-            (primeiro, resto) = novos[i].split('\n', 1)
+            primeiro, resto = novos[i].split('\n', 1)
             passar(i, primeiro, True)
             passar(i, resto, False)
         else:
             passar(i, novos[i], True)
             p._p.remove(el)
     for i in de_trecho:
-        (el, antigo) = (trocados.get(i, trechos[i][0]), trechos[i][1])
+        el, antigo = (trocados.get(i, trechos[i][0]), trechos[i][1])
         novo = ''.join(inicios.get(i, [])) + novos[i] + ''.join(fins.get(i, []))
         if novo == antigo and i not in trocados:
             continue
@@ -1403,7 +1482,7 @@ def _acertar_ligacao_pptx(run, antes, depois, ao_preencher, pares):
     rel = parte.rels.get(rid)
     if rel is None or not rel.is_external:
         return
-    (acao, destino) = _destino_da_ligacao(rel.target_ref, antes, depois, pares, ao_preencher)
+    acao, destino = _destino_da_ligacao(rel.target_ref, antes, depois, pares, ao_preencher)
     if acao == _TROCAR_LIGACAO:
         clique.set(_R_ID, parte.relate_to(destino, _TIPO_LIGACAO, is_external=True))
     elif acao == _SOLTAR_LIGACAO:
@@ -1416,7 +1495,7 @@ def _reescrever_pptx(p, texto, ao_preencher=False):
     _mudar_pptx(p, lambda textos: _distribuir(textos, texto), texto, ao_preencher)
 
 def _trocar_pptx(p, texto, trocas):
-    pares = [(texto[inicio:fim], novo) for (inicio, fim, novo) in trocas]
+    pares = [(texto[inicio:fim], novo) for inicio, fim, novo in trocas]
     _mudar_pptx(p, lambda textos: _trocar_por_posicao(textos, trocas), _aplicar_trocas(texto, trocas), True, pares)
 
 def _apagar_pptx(paragrafos):
@@ -1436,18 +1515,18 @@ def preencher(tipo, dados, substituicoes=(), tabelas=(), titulo=None):
         raise ValueError(f'tipo não editável: {tipo}')
     if moderno == 'xlsx' and tabelas:
         raise ValueError('no Excel não há tabelas a repetir: as linhas escrevem-se célula a célula, com substituicoes')
-    (tipo, dados) = _modernizar(tipo, dados)
+    tipo, dados = _modernizar(tipo, dados)
     if not substituicoes and (not tabelas):
         return (dados, [], [])
     if tipo == 'xlsx':
         return _preencher_xlsx(dados, substituicoes, titulo)
     if tipo == 'docx':
         doc = Document(io.BytesIO(dados))
-        (aplicadas, ignoradas) = _preencher_unidades(_Word, _unidades_docx(doc), substituicoes, tabelas)
+        aplicadas, ignoradas = _preencher_unidades(_Word, _unidades_docx(doc), substituicoes, tabelas)
         _limpar_rasto_docx(doc, titulo)
         return (_bytes(doc), aplicadas, ignoradas)
     prs = Presentation(io.BytesIO(dados))
-    (aplicadas, ignoradas) = _preencher_unidades(_PowerPoint, _unidades_pptx(prs), substituicoes, tabelas)
+    aplicadas, ignoradas = _preencher_unidades(_PowerPoint, _unidades_pptx(prs), substituicoes, tabelas)
     _limpar_rasto_pptx(prs, titulo)
     return (_bytes(prs), aplicadas, ignoradas)
 _TIPO_PROPRIEDADES = 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties'
@@ -1459,13 +1538,13 @@ _RELACOES_DE_COMENTARIOS = frozenset({'comments', 'commentsExtended', 'commentsI
 _W_MARCAS_DE_COMENTARIO = (_w('commentRangeStart'), _w('commentRangeEnd'), _w('commentReference'))
 
 def _limpar_propriedades_xml(raiz, titulo):
-    (mudou, com_titulo) = (False, False)
+    mudou, com_titulo = (False, False)
     for el in list(raiz):
         if not isinstance(el.tag, str) or etree.QName(el).localname not in _PROPRIEDADES_DO_DOCUMENTO:
             continue
         novo = ''
         if etree.QName(el).localname == 'title':
-            (com_titulo, novo) = (True, titulo or '')
+            com_titulo, novo = (True, titulo or '')
         if (el.text or '') != novo or len(el):
             for filho in list(el):
                 el.remove(filho)
@@ -1508,7 +1587,7 @@ def _limpar_propriedades(pacote, titulo):
 
 def _largar_relacoes_de_comentarios(parte):
     raiz = getattr(parte, '_element', None)
-    for (rid, rel) in list(parte.rels.items()):
+    for rid, rel in list(parte.rels.items()):
         if rel.reltype.rsplit('/', 1)[-1] in _RELACOES_DE_COMENTARIOS:
             parte.rels.pop(rid)
             if raiz is not None:
@@ -1521,7 +1600,7 @@ def _tirar_referencias(raiz, rid):
             pai.remove(el)
             if len(pai) or etree.QName(pai).localname not in ('ext', 'extLst'):
                 break
-            (el, pai) = (pai, pai.getparent())
+            el, pai = (pai, pai.getparent())
 
 def _esvaziar_parte_escondida(parte):
     raiz = parte.element
@@ -1592,25 +1671,17 @@ def _planear_trocas(texto, pedidos):
     inteiros = [x for x in pedidos if not x[2]]
     parciais = [x for x in pedidos if x[2]]
     if inteiros:
-        (ordem, pedido, _original, novo) = inteiros[-1]
-        falhados = [(o, p, MOTIVO_REPETIDO) for (o, p, _a, _n) in inteiros[:-1]]
-        falhados += [(o, p, MOTIVO_REESCRITO) for (o, p, _a, _n) in parciais]
+        ordem, pedido, _original, novo = inteiros[-1]
+        falhados = [(o, p, MOTIVO_REPETIDO) for o, p, _a, _n in inteiros[:-1]]
+        falhados += [(o, p, MOTIVO_REESCRITO) for o, p, _a, _n in parciais]
         return (('inteiro', novo), [(ordem, pedido)], falhados)
-    (trocas, feitos, falhados) = ([], [], [])
+    trocas, feitos, falhados = ([], [], [])
     onde = texto.translate(_ESPACOS_COMO_ESPACO)
-    for (ordem, pedido, original, novo) in sorted(parciais, key=lambda x: -len(x[2])):
-        achou = False
-        procura = original.translate(_ESPACOS_COMO_ESPACO)
-        i = onde.find(procura)
-        while i >= 0:
-            fim = i + len(procura)
-            if all((fim <= a or b <= i for (a, b, _n) in trocas)):
-                trocas.append((i, fim, novo))
-                achou = True
-                i = onde.find(procura, fim)
-            else:
-                i = onde.find(procura, i + 1)
-        if achou:
+    tomados = LugaresTomados(len(onde))
+    for ordem, pedido, original, novo in sorted(parciais, key=lambda x: -len(x[2])):
+        achados = tomados.tomar(onde, original.translate(_ESPACOS_COMO_ESPACO))
+        if achados:
+            trocas += [(inicio, fim, novo) for inicio, fim in achados]
             feitos.append((ordem, pedido))
         else:
             falhados.append((ordem, pedido, MOTIVO_ORIGINAL))
@@ -1645,7 +1716,7 @@ class _Word:
 
     @staticmethod
     def ids_livres(modelo):
-        (maior, maior_w) = (0, 0)
+        maior, maior_w = (0, 0)
         for parte in modelo.part.package.iter_parts():
             raiz = getattr(parte, 'element', None)
             if raiz is None:
@@ -1733,38 +1804,38 @@ def _preencher_unidades(fmt, unidades, substituicoes, tabelas):
     id_do_elemento = {u.elemento: u.id for u in unidades}
     ignoradas = []
     por_unidade = {}
-    for (ordem, s) in enumerate(substituicoes):
+    for ordem, s in enumerate(substituicoes):
         if not isinstance(s, dict):
             ignoradas.append({'motivo': MOTIVO_INVALIDO})
             continue
         u = por_id.get(_normalizar_id(s.get('id')))
-        (novo, original) = (_como_texto(s.get('novo')), s.get('original'))
+        novo, original = (_como_texto(s.get('novo')), s.get('original'))
         if u is None:
             ignoradas.append({'id': s.get('id'), 'motivo': MOTIVO_ID})
         elif novo is None or not (original is None or isinstance(original, str)):
             ignoradas.append({'id': s.get('id'), 'motivo': MOTIVO_VALOR})
         else:
             por_unidade.setdefault(u.id, []).append((ordem, s, original or '', novo))
-    (planos, usadas) = ([], set())
+    planos, usadas = ([], set())
     for t in tabelas:
-        (plano, motivos) = _plano_da_tabela(fmt, t, por_id, id_do_elemento, usadas)
+        plano, motivos = _plano_da_tabela(fmt, t, por_id, id_do_elemento, usadas)
         ignoradas.extend(motivos)
         if plano:
             planos.append(plano)
     feitas = []
-    for (ident, pedidos) in por_unidade.items():
+    for ident, pedidos in por_unidade.items():
         p = por_id[ident].paragrafo
         texto = fmt.texto(p)
-        ((modo, valor), feitos, falhados) = _planear_trocas(texto, pedidos)
+        (modo, valor), feitos, falhados = _planear_trocas(texto, pedidos)
         if modo == 'inteiro':
             fmt.reescrever(p, valor)
         elif valor:
             fmt.trocar(p, texto, valor)
         feitas.extend(feitos)
-        ignoradas.extend(({'id': s.get('id'), 'motivo': motivo} for (_o, s, motivo) in falhados))
+        ignoradas.extend(({'id': s.get('id'), 'motivo': motivo} for _o, s, motivo in falhados))
     for plano in planos:
         _aplicar_tabela(fmt, plano)
-    aplicadas = [s for (_o, s) in sorted(feitas, key=lambda x: x[0])]
+    aplicadas = [s for _o, s in sorted(feitas, key=lambda x: x[0])]
     return (aplicadas + [plano['pedido'] for plano in planos], ignoradas)
 
 def _plano_da_tabela(fmt, t, por_id, id_do_elemento, usadas):
@@ -1779,15 +1850,15 @@ def _plano_da_tabela(fmt, t, por_id, id_do_elemento, usadas):
         return (None, [{'id': ident, 'motivo': MOTIVO_SEM_TABELA}])
     if tr in usadas:
         return (None, [{'id': ident, 'motivo': MOTIVO_LINHA_USADA}])
-    (linhas, exemplos) = (t.get('linhas') or [], t.get('exemplos') or [])
+    linhas, exemplos = (t.get('linhas') or [], t.get('exemplos') or [])
     if not isinstance(linhas, list) or not isinstance(exemplos, list):
         return (None, [{'id': ident, 'motivo': MOTIVO_INVALIDO}])
     tbl = fmt.tabela(tr)
     colunas = {}
-    for (i, el) in enumerate(fmt.paragrafos(tr)):
+    for i, el in enumerate(fmt.paragrafos(tr)):
         if el in id_do_elemento:
             colunas[id_do_elemento[el]] = i
-    (motivos, remover) = ([], [tr])
+    motivos, remover = ([], [tr])
     for x in exemplos:
         ue = por_id.get(_normalizar_id(x))
         linha_exemplo = fmt.linha(ue.elemento) if ue is not None else None
@@ -1799,13 +1870,13 @@ def _plano_da_tabela(fmt, t, por_id, id_do_elemento, usadas):
             motivos.append({'id': x, 'motivo': MOTIVO_LINHA_USADA})
         elif all((linha_exemplo is not r for r in remover)):
             remover.append(linha_exemplo)
-    (valores, desconhecidas) = ([], [])
+    valores, desconhecidas = ([], [])
     for linha in linhas:
         if not isinstance(linha, dict):
             motivos.append({'id': ident, 'motivo': MOTIVO_INVALIDO})
             continue
         celulas = {}
-        for (chave, valor) in linha.items():
+        for chave, valor in linha.items():
             coluna = colunas.get(_normalizar_id(chave))
             texto = _como_texto(valor)
             if coluna is None:
@@ -1821,7 +1892,7 @@ def _plano_da_tabela(fmt, t, por_id, id_do_elemento, usadas):
     return ({'pedido': t, 'modelo': u.paragrafo, 'linha': tr, 'tabela': tbl, 'remover': remover, 'valores': valores}, motivos)
 
 def _aplicar_tabela(fmt, plano):
-    (tr, modelo, remover) = (plano['linha'], plano['modelo'], plano['remover'])
+    tr, modelo, remover = (plano['linha'], plano['modelo'], plano['remover'])
     com_texto = [bool(fmt.texto(fmt.paragrafo(el, modelo)).strip()) for el in fmt.paragrafos(tr)]
     ids = fmt.ids_livres(modelo)
     for celulas in plano['valores']:
@@ -1829,7 +1900,7 @@ def _aplicar_tabela(fmt, plano):
         tr.addprevious(copia)
         fmt.preparar_copia(copia, ids)
         paragrafos = fmt.paragrafos(copia)
-        for (i, el) in enumerate(paragrafos):
+        for i, el in enumerate(paragrafos):
             fmt.reescrever(fmt.paragrafo(el, modelo), celulas.get(i, ''), sem_valor=i not in celulas)
         _tirar_paragrafos_sem_valor(fmt, paragrafos, celulas, com_texto)
     if all((any((r is x for x in remover)) for r in fmt.linhas(plano['tabela']))):
@@ -1844,7 +1915,7 @@ def _aplicar_tabela(fmt, plano):
 
 def _tirar_paragrafos_sem_valor(fmt, paragrafos, celulas, com_texto):
     por_celula = {}
-    for (i, el) in enumerate(paragrafos):
+    for i, el in enumerate(paragrafos):
         celula = fmt.celula(el)
         if celula is not None:
             por_celula.setdefault(celula, []).append(i)
@@ -1856,7 +1927,6 @@ def _tirar_paragrafos_sem_valor(fmt, paragrafos, celulas, com_texto):
                 _tirar(paragrafos[i])
 _NUMERO_PT_RE = re.compile('^-?(?:0|[1-9]\\d{0,2}(?:\\.\\d{3})+|[1-9]\\d*)(?:,\\d+)?$')
 _NUMERO_PONTO_RE = re.compile('^-?(?:0|[1-9]\\d*)\\.\\d+$')
-_PERCENTAGEM_RE = re.compile('^(.+?)\\s*%$')
 _MAX_ALGARISMOS_EM_CELULA_VAZIA = 6
 
 def _numero(texto):
@@ -1893,8 +1963,7 @@ def _valor_da_escrita(novo, atual, formato=None, epoca=WINDOWS_EPOCH):
             data = _data(texto)
             if data:
                 return to_excel(data[0], epoca)
-        percentagem = _PERCENTAGEM_RE.match(texto) if formato and '%' in formato else None
-        numero = _numero(percentagem.group(1)) if percentagem else None
+        numero = _numero(texto[:-1]) if formato and '%' in formato and texto.endswith('%') else None
         if numero is not None:
             return numero / 100
         numero = _numero(texto)
@@ -1954,15 +2023,6 @@ def _textos_partilhados(zf):
 def _texto_de_si(el, ns):
     return ''.join((t.text or '' for t in el.iter(ns + 't') if t.getparent().tag != ns + 'rPh'))
 
-def _celula_do_xml(raiz, ref):
-    ns = '{%s}' % _NS_SS
-    dados = raiz.find(ns + 'sheetData')
-    linha = _REF_RE.match(ref).group(2)
-    for fila in dados.findall(ns + 'row') if dados is not None else ():
-        if fila.get('r') == linha:
-            return next((c for c in fila.findall(ns + 'c') if c.get('r') == ref), None)
-    return None
-
 def _conteudo_da_celula(c, zf, cache):
     if c is None:
         return (None, False)
@@ -1995,15 +2055,15 @@ def _preencher_xlsx(dados, substituicoes, titulo=None):
     entrada = zipfile.ZipFile(io.BytesIO(dados))
     nomes = set(entrada.namelist())
     folhas = _folhas_do_pacote(entrada)
-    (ignoradas, grupos) = ([], {})
-    for (ordem, s) in enumerate(substituicoes):
+    ignoradas, grupos = ([], {})
+    for ordem, s in enumerate(substituicoes):
         if not isinstance(s, dict):
             ignoradas.append({'motivo': MOTIVO_INVALIDO})
             continue
-        (folha, celula) = (s.get('folha'), s.get('celula'))
+        folha, celula = (s.get('folha'), s.get('celula'))
         onde = {'folha': folha, 'celula': celula}
         caminho = folhas.get(folha) if isinstance(folha, str) else None
-        (novo, original) = (s.get('novo'), s.get('original'))
+        novo, original = (s.get('novo'), s.get('original'))
         if not caminho or caminho not in nomes:
             ignoradas.append({**onde, 'motivo': MOTIVO_FOLHA})
         elif not _celula_valida(celula):
@@ -2012,36 +2072,36 @@ def _preencher_xlsx(dados, substituicoes, titulo=None):
             ignoradas.append({**onde, 'motivo': MOTIVO_VALOR})
         else:
             grupos.setdefault((folha, celula), []).append((ordem, s, original or '', novo))
-    (edicoes, feitas, raizes, cache, pares) = ([], [], {}, {}, {})
-    for ((folha, celula), pedidos) in grupos.items():
+    edicoes, feitas, lidas, cache, pares = ([], [], {}, {}, {})
+    for (folha, celula), pedidos in grupos.items():
         onde = {'folha': folha, 'celula': celula}
         caminho = folhas[folha]
-        if caminho not in raizes:
-            raizes[caminho] = etree.fromstring(entrada.read(caminho))
-        celula_xml = _celula_do_xml(raizes[caminho], celula)
-        (atual, formula) = _conteudo_da_celula(celula_xml, entrada, cache)
+        if caminho not in lidas:
+            lidas[caminho] = _FolhaXml(etree.fromstring(entrada.read(caminho)))
+        celula_xml = lidas[caminho].ler(celula)
+        atual, formula = _conteudo_da_celula(celula_xml, entrada, cache)
         if formula:
             ignoradas.extend(({**onde, 'motivo': MOTIVO_FORMULA} for _p in pedidos))
             continue
         if isinstance(atual, str) and atual:
-            texto_pedidos = [(o, s, orig, _como_texto(novo) or '' if orig else novo) for (o, s, orig, novo) in pedidos]
-            ((modo, plano), feitos, falhados) = _planear_trocas(atual, texto_pedidos)
+            texto_pedidos = [(o, s, orig, _como_texto(novo) or '' if orig else novo) for o, s, orig, novo in pedidos]
+            (modo, plano), feitos, falhados = _planear_trocas(atual, texto_pedidos)
         else:
-            ((modo, plano), feitos, falhados) = _planear_trocas('', [(o, s, '', novo) for (o, s, _orig, novo) in pedidos])
-        ignoradas.extend(({**onde, 'motivo': motivo} for (_o, _s, motivo) in falhados))
+            (modo, plano), feitos, falhados = _planear_trocas('', [(o, s, '', novo) for o, s, _orig, novo in pedidos])
+        ignoradas.extend(({**onde, 'motivo': motivo} for _o, _s, motivo in falhados))
         if not feitos:
             continue
         if modo == 'inteiro':
             valor = _valor_da_escrita(plano, atual, _formato_da_celula(celula_xml, entrada, cache), _epoca_do_livro(entrada, cache))
         else:
             valor = _aplicar_trocas(atual, plano)
-            pares[folha, celula] = [(atual[inicio:fim], novo) for (inicio, fim, novo) in plano]
+            pares[folha, celula] = [(atual[inicio:fim], novo) for inicio, fim, novo in plano]
         edicoes.append({'folha': folha, 'celula': celula, 'valor': valor})
         feitas.extend(feitos)
-    aplicadas = [s for (_o, s) in sorted(feitas, key=lambda x: x[0])]
+    aplicadas = [s for _o, s in sorted(feitas, key=lambda x: x[0])]
     if not edicoes:
         return (dados, aplicadas, ignoradas)
-    (novo_pacote, _aplicadas, de_la) = _editar_xlsx_no_pacote(dados, edicoes, {'pares': pares, 'titulo': titulo})
+    novo_pacote, _aplicadas, de_la = _editar_xlsx_no_pacote(dados, edicoes, {'pares': pares, 'titulo': titulo})
     return (novo_pacote, aplicadas, ignoradas + [i for i in de_la if i.get('motivo') == MOTIVO_CORTADO])
 
 def gerar(formato, conteudo=None, linhas=None, titulo=None, calculadas=None, totais=None, rotulo_total=None):
@@ -2084,15 +2144,16 @@ def _gerar_xlsx(linhas, titulo):
     wb = Workbook()
     ws = wb.active
     ws.title = _nome_da_folha(titulo)
-    (valores, formatos, enfase, textos) = _celulas_tipadas(linhas)
+    valores, formatos, enfase, textos = _celulas_tipadas(linhas)
     for fila in valores:
         ws.append(['' if v is None else v for v in fila])
-    for linha in ws.iter_rows():
-        for celula in linha:
-            _quebra_na_celula(celula)
-    for ((r, c), formato) in formatos.items():
+    for r, fila in enumerate(valores):
+        for c, v in enumerate(fila):
+            if isinstance(v, str) and '\n' in v:
+                _quebra_na_celula(ws.cell(row=r + 1, column=c + 1))
+    for (r, c), formato in formatos.items():
         ws.cell(row=r + 1, column=c + 1).number_format = formato
-    for ((r, c), (negrito, italico)) in enfase.items():
+    for (r, c), (negrito, italico) in enfase.items():
         celula = ws.cell(row=r + 1, column=c + 1)
         celula.font = _fonte(celula.font, negrito, italico)
     if linhas:
@@ -2100,7 +2161,7 @@ def _gerar_xlsx(linhas, titulo):
             celula.font = _fonte(celula.font, True, celula.font.i)
         colunas = max((len(f) for f in linhas))
         for idx in range(colunas):
-            largura = max((_largura_do_texto(f[idx]) + (2 if r == 0 else 0) if idx < len(f) else 0 for (r, f) in enumerate(textos[:200])))
+            largura = max((_largura_do_texto(f[idx]) + (2 if r == 0 else 0) if idx < len(f) else 0 for r, f in enumerate(textos[:200])))
             ws.column_dimensions[get_column_letter(idx + 1)].width = min(60, max(10, largura + 2))
         if len(linhas) > 1:
             ws.freeze_panes = 'A2'
@@ -2109,7 +2170,7 @@ def _gerar_xlsx(linhas, titulo):
 
 def _fonte(base, negrito, italico):
     fonte = copy.copy(base)
-    (fonte.b, fonte.i) = (bool(negrito), bool(italico))
+    fonte.b, fonte.i = (bool(negrito), bool(italico))
     return fonte
 _ESPACOS_MILHARES = ' \xa0\u202f\u2009'
 _NUMERO_COM_ESPACOS_RE = re.compile('^\\d{1,3}(?:[ \\u00a0\\u202f\\u2009]\\d{3})+(?:[.,]\\d+)?$')
@@ -2125,12 +2186,12 @@ _MAX_ALGARISMOS_INTEIRO_SIMPLES = 11
 def _data(texto):
     m = _DATA_DMA_RE.match(texto)
     if m:
-        (dia, mes, ano, hora, minuto) = (m.group(1), m.group(3), m.group(4), m.group(5), m.group(6))
+        dia, mes, ano, hora, minuto = (m.group(1), m.group(3), m.group(4), m.group(5), m.group(6))
     else:
         m = _DATA_ISO_RE.match(texto)
         if not m:
             return None
-        (ano, mes, dia, hora, minuto) = m.groups()
+        ano, mes, dia, hora, minuto = m.groups()
     try:
         if hora is None:
             return (datetime.date(int(ano), int(mes), int(dia)), _FORMATO_DATA)
@@ -2146,11 +2207,11 @@ def _numero_bruto(texto):
     euro = False
     for marca in ('€', 'EUR'):
         if t.endswith(marca):
-            (t, euro) = (t[:-len(marca)].strip(), True)
+            t, euro = (t[:-len(marca)].strip(), True)
         elif t.startswith(marca):
-            (t, euro) = (t[len(marca):].strip(), True)
+            t, euro = (t[len(marca):].strip(), True)
     if euro and (not negativo) and (t[:1] in ('-', '−')):
-        (negativo, t) = (True, t[1:].strip())
+        negativo, t = (True, t[1:].strip())
     com_espacos = any((ch in t for ch in _ESPACOS_MILHARES))
     if com_espacos:
         if not _NUMERO_COM_ESPACOS_RE.match(t):
@@ -2169,7 +2230,7 @@ def _voto_decimal(corpo):
     outro = '.' if sep == ',' else ','
     if corpo.count(sep) > 1:
         return outro
-    (inteiro, decimais) = corpo.split(sep)
+    inteiro, decimais = corpo.split(sep)
     if len(decimais) != 3 or inteiro == '0' or len(inteiro) > 3:
         return sep
     return None
@@ -2186,7 +2247,7 @@ def _numero_da_coluna(corpo, decimal, com_espacos):
     m = _NUMERO_POR_DECIMAL[decimal].match(corpo)
     if not m:
         return None
-    (inteiro, decimais) = (m.group(1), m.group(2) or '')
+    inteiro, decimais = (m.group(1), m.group(2) or '')
     milhares = com_espacos or ('.' if decimal == ',' else ',') in inteiro
     algarismos = inteiro.replace('.', '').replace(',', '')
     if len(algarismos) + len(decimais) > 15:
@@ -2205,57 +2266,58 @@ def _enfase_da_celula(texto):
     trechos = _trechos(texto)
     if len(trechos) != 1:
         return None
-    (t, negrito, italico, _codigo) = trechos[0]
+    t, negrito, italico, _codigo = trechos[0]
     if not (negrito or italico):
         return None
     return (t, negrito, italico)
 
 def _celulas_tipadas(linhas):
     valores = [list(f) for f in linhas]
-    (formatos, enfase) = ({}, {})
-    for (r, fila) in enumerate(valores):
-        for (c, v) in enumerate(fila):
+    formatos, enfase = ({}, {})
+    for r, fila in enumerate(valores):
+        for c, v in enumerate(fila):
             if isinstance(v, str) and (not v.startswith('=')):
                 marcada = _enfase_da_celula(v.strip())
                 if marcada:
                     fila[c] = marcada[0]
                     enfase[r, c] = marcada[1:]
-    colunas = max((len(f) for f in valores), default=0)
-    for c in range(colunas):
+    por_coluna = [[] for _ in range(max((len(f) for f in valores), default=0))]
+    for r, fila in enumerate(valores[1:], start=1):
+        for c in range(len(fila)):
+            por_coluna[c].append(r)
+    for c, linhas_da_coluna in enumerate(por_coluna):
         brutos = {}
-        for r in range(1, len(valores)):
-            v = valores[r][c] if c < len(valores[r]) else None
+        for r in linhas_da_coluna:
+            v = valores[r][c]
             if isinstance(v, str) and v.strip() and (not v.startswith('=')):
                 bruto = _numero_bruto(v)
                 if bruto and (not _data(v.strip())):
                     brutos[r] = bruto
         decimal = _decimal_da_coluna([b[2] for b in brutos.values()])
         em_euros = any((b[1] for b in brutos.values()))
-        for r in range(1, len(valores)):
-            if c >= len(valores[r]):
-                continue
+        for r in linhas_da_coluna:
             v = valores[r][c]
             if isinstance(v, str) and v.strip() and (not v.startswith('=')):
                 data = _data(v.strip())
                 if data:
-                    (valores[r][c], formatos[r, c]) = data
+                    valores[r][c], formatos[r, c] = data
                     continue
                 if r not in brutos:
                     continue
-                (negativo, euro, corpo, com_espacos) = brutos[r]
+                negativo, euro, corpo, com_espacos = brutos[r]
                 lido = _numero_da_coluna(corpo, decimal, com_espacos)
                 if lido is None:
                     continue
-                (valor, formato) = lido
+                valor, formato = lido
                 valores[r][c] = -valor if negativo else valor
                 if formato:
                     formatos[r, c] = formato
             if em_euros and isinstance(valores[r][c], (int, float)) and (not isinstance(valores[r][c], bool)):
                 formatos[r, c] = _FORMATO_EURO
     textos = []
-    for (r, fila) in enumerate(valores):
+    for r, fila in enumerate(valores):
         linha = []
-        for (c, v) in enumerate(fila):
+        for c, v in enumerate(fila):
             if formatos.get((r, c)) == _FORMATO_EURO:
                 linha.append(f'{v:,.2f} €')
             elif isinstance(linhas[r][c], str):
@@ -2297,7 +2359,7 @@ def _lista_de_colunas(colunas):
 
 def _coluna_por_nome(colunas, nome):
     chave = _chave_coluna(nome)
-    for (i, coluna) in enumerate(colunas):
+    for i, coluna in enumerate(colunas):
         if _chave_coluna(coluna) == chave:
             return i
     raise ValueError(f'a coluna «{nome}» não existe na tabela ({_lista_de_colunas(colunas)})')
@@ -2315,7 +2377,7 @@ def _simbolos_da_formula(formula, colunas):
     if texto.startswith('='):
         texto = texto[1:].lstrip()
     chaves = {}
-    for (i, nome) in enumerate(colunas):
+    for i, nome in enumerate(colunas):
         chave = _chave_coluna(nome)
         if chave:
             chaves[chave] = i if chave not in chaves else None
@@ -2327,7 +2389,7 @@ def _simbolos_da_formula(formula, colunas):
         if chaves[chave] is None:
             raise ValueError(f'há duas colunas chamadas «{chave}»: dá-lhes nomes diferentes')
         return ('col', chaves[chave])
-    (simbolos, pos) = ([], 0)
+    simbolos, pos = ([], 0)
     while pos < len(texto):
         c = texto[pos]
         if c == ' ':
@@ -2362,7 +2424,7 @@ def _simbolos_da_formula(formula, colunas):
 class _LeitorDeFormula:
 
     def __init__(self, simbolos, colunas):
-        (self.simbolos, self.colunas, self.pos) = (simbolos, colunas, 0)
+        self.simbolos, self.colunas, self.pos = (simbolos, colunas, 0)
 
     def _ver(self):
         return self.simbolos[self.pos][0] if self.pos < len(self.simbolos) else None
@@ -2450,7 +2512,7 @@ def _avaliar(no, numeros):
         return no[1]
     if tipo == 'neg':
         return -_avaliar(no[1], numeros)
-    (a, b) = (_avaliar(no[1], numeros), _avaliar(no[2], numeros))
+    a, b = (_avaliar(no[1], numeros), _avaliar(no[2], numeros))
     if tipo == '+':
         return a + b
     if tipo == '-':
@@ -2462,14 +2524,14 @@ def _avaliar(no, numeros):
 class Calculo:
 
     def __init__(self, colunas, formulas, ordem, totais, rotulo_total, rotulo_subtotal):
-        (self.colunas, self.formulas, self.ordem) = (colunas, formulas, ordem)
-        (self.totais, self.rotulo_total, self.rotulo_subtotal) = (totais, rotulo_total, rotulo_subtotal)
+        self.colunas, self.formulas, self.ordem = (colunas, formulas, ordem)
+        self.totais, self.rotulo_total, self.rotulo_subtotal = (totais, rotulo_total, rotulo_subtotal)
 
     def diretas(self, i):
         return _colunas_da_arvore(self.formulas[i])
 
     def base_usadas(self, i):
-        (usadas, vistas, pendentes) = (set(), set(), [i])
+        usadas, vistas, pendentes = (set(), set(), [i])
         while pendentes:
             c = pendentes.pop()
             if c in vistas:
@@ -2490,7 +2552,7 @@ def _rotulo(valor, omissao):
     return texto or omissao
 
 def _ordem_de_calculo(formulas, colunas):
-    (ordem, estado) = ([], {})
+    ordem, estado = ([], {})
 
     def visitar(i, caminho):
         if estado.get(i) == 'feita':
@@ -2527,15 +2589,15 @@ def preparar_calculo(cabecalho, calculadas=None, totais=None, rotulo_total=None,
         if not nome or not formula:
             raise ValueError('cada coluna calculada precisa do nome ("column") e da fórmula ("formula")')
         chave = _chave_coluna(nome)
-        indice = next((i for (i, c) in enumerate(colunas) if _chave_coluna(c) == chave), None)
+        indice = next((i for i, c in enumerate(colunas) if _chave_coluna(c) == chave), None)
         if indice is None:
             colunas.append(nome)
             indice = len(colunas) - 1
-        elif any((indice == j for (j, _f) in pedidas)):
+        elif any((indice == j for j, _f in pedidas)):
             raise ValueError(f'a coluna calculada «{nome}» aparece duas vezes')
         pedidas.append((indice, formula))
     formulas = {}
-    for (indice, formula) in pedidas:
+    for indice, formula in pedidas:
         try:
             arvore = _LeitorDeFormula(_simbolos_da_formula(formula, colunas), colunas).ler()
             usadas = _colunas_da_arvore(arvore)
@@ -2552,7 +2614,7 @@ def preparar_calculo(cabecalho, calculadas=None, totais=None, rotulo_total=None,
     indices_totais = []
     for nome in _como_lista(totais):
         chave = _chave_coluna(nome)
-        indice = next((i for (i, c) in enumerate(colunas) if _chave_coluna(c) == chave), None)
+        indice = next((i for i, c in enumerate(colunas) if _chave_coluna(c) == chave), None)
         if indice is None:
             raise ValueError(f'«{nome}» (nos totais) não é uma coluna da tabela: {_lista_de_colunas(colunas)}')
         if indice not in indices_totais:
@@ -2572,7 +2634,7 @@ def numero_da_celula(valor):
     bruto = _numero_bruto(texto)
     if not bruto or _data(texto):
         raise ValueError('não é um número')
-    (negativo, _euro, corpo, com_espacos) = bruto
+    negativo, _euro, corpo, com_espacos = bruto
     lido = _numero_da_coluna(corpo, _voto_decimal(corpo), com_espacos)
     if lido is None:
         raise ValueError('não é um número')
@@ -2606,10 +2668,10 @@ class _Folha:
     def __init__(self, calculo, blocos):
         self.calculo = c = calculo
         self.largura = largura = len(c.colunas)
-        self.com_capitulos = any((titulo for (titulo, _linhas) in blocos))
-        (self.grelha, self.tipos, self.zonas) = ([list(c.colunas)], ['cabecalho'], [])
+        self.com_capitulos = any((titulo for titulo, _linhas in blocos))
+        self.grelha, self.tipos, self.zonas = ([list(c.colunas)], ['cabecalho'], [])
         n_dados = 0
-        for (titulo, linhas) in blocos:
+        for titulo, linhas in blocos:
             if titulo:
                 self.grelha.append([titulo] + [None] * (largura - 1))
                 self.tipos.append('titulo')
@@ -2636,10 +2698,11 @@ class _Folha:
             self.grelha.append([None] * largura)
             self.tipos.append('total')
         self.n_dados = n_dados
-        (self.valores, self.formatos, self.enfase, self.textos) = _celulas_tipadas(self.grelha)
-        self.dados = [r for (r, tipo) in enumerate(self.tipos) if tipo == 'dados']
+        self.valores, self.formatos, self.enfase, self.textos = _celulas_tipadas(self.grelha)
+        self.dados = [r for r, tipo in enumerate(self.tipos) if tipo == 'dados']
         self._euros()
         self._calcular()
+        self._formatos_das_colunas = {}
         self.coluna_do_rotulo = next((i for i in range(largura) if i not in c.totais), None)
 
     def _euros(self):
@@ -2659,7 +2722,7 @@ class _Folha:
 
     def _calcular(self):
         c = self.calculo
-        (self.numeros, self.sem_valor) = ({}, [])
+        self.numeros, self.sem_valor = ({}, [])
         for r in self.dados:
             linha = {i: _decimal_da_celula(self.valores[r][i]) for i in range(self.largura) if i not in c.formulas}
             for i in c.ordem:
@@ -2683,11 +2746,16 @@ class _Folha:
                 linha[i] = valor
             self.numeros[r] = linha
         self.subtotais = []
-        for (inicio, fim, _titulo) in self.zonas:
+        for inicio, fim, _titulo in self.zonas:
             self.subtotais.append({i: sum((self.numeros[r][i] for r in range(inicio, fim + 1) if isinstance(self.numeros[r].get(i), Decimal)), Decimal(0)) for i in c.totais})
         self.total = {i: sum((s[i] for s in self.subtotais), Decimal(0)) for i in c.totais}
 
     def formato(self, i):
+        if i not in self._formatos_das_colunas:
+            self._formatos_das_colunas[i] = self._formato_da_coluna(i)
+        return self._formatos_das_colunas[i]
+
+    def _formato_da_coluna(self, i):
         if i in self.euros:
             return _FORMATO_EURO
         c = self.calculo
@@ -2725,7 +2793,7 @@ class _Folha:
         ws.title = _nome_da_folha(titulo)
         linhas_das_somas = []
         larguras = [len(str(nome)) + 2 for nome in c.colunas]
-        for (r, tipo) in enumerate(self.tipos):
+        for r, tipo in enumerate(self.tipos):
             linha = r + 1
             fila = ['' if v is None else v for v in self.valores[r]]
             if tipo == 'dados':
@@ -2741,7 +2809,7 @@ class _Folha:
             elif tipo in ('subtotal', 'total'):
                 fila = [''] * self.largura
                 if tipo == 'subtotal':
-                    (inicio, fim, titulo_bloco) = self.zonas[len(linhas_das_somas)]
+                    inicio, fim, titulo_bloco = self.zonas[len(linhas_das_somas)]
                     rotulo = f'{c.rotulo_subtotal} — {_sem_marcas(str(titulo_bloco))}'
                     for i in c.totais:
                         fila[i] = f'=SUM({letras[i]}{inicio + 1}:{letras[i]}{fim + 1})'
@@ -2753,7 +2821,7 @@ class _Folha:
                         if self.com_capitulos:
                             fila[i] = '=SUM(' + ','.join((f'{letras[i]}{s}' for s in linhas_das_somas)) + ')'
                         else:
-                            (inicio, fim, _t) = self.zonas[0]
+                            inicio, fim, _t = self.zonas[0]
                             fila[i] = f'=SUM({letras[i]}{inicio + 1}:{letras[i]}{fim + 1})'
                         guardados[f'{letras[i]}{linha}'] = self.total[i]
                 if self.coluna_do_rotulo is not None:
@@ -2766,7 +2834,7 @@ class _Folha:
                     formato = self.formato(i)
                 if formato:
                     celula.number_format = formato
-                (negrito, italico) = self.enfase.get((r, i), (False, False))
+                negrito, italico = self.enfase.get((r, i), (False, False))
                 if tipo in ('cabecalho', 'titulo', 'subtotal', 'total'):
                     negrito = True
                 if negrito or italico:
@@ -2783,11 +2851,11 @@ class _Folha:
                         texto = self.mostrar(i, soma)
                     if r < 200 or tipo != 'dados':
                         larguras[i] = max(larguras[i], _largura_do_texto(texto))
-        for (i, largura) in enumerate(larguras):
+        for i, largura in enumerate(larguras):
             ws.column_dimensions[letras[i]].width = min(60, max(10, largura + 2))
         ws.freeze_panes = 'A2'
         if not self.com_capitulos:
-            (_inicio, fim, _t) = self.zonas[0]
+            _inicio, fim, _t = self.zonas[0]
             ws.auto_filter.ref = f'A1:{letras[-1]}{fim + 1}'
         ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
         ws.page_setup.fitToWidth = 1
@@ -2801,7 +2869,7 @@ class _Folha:
         c = self.calculo
         if self.com_capitulos:
             raise ValueError('o gráfico não se desenha numa folha com capítulos (as linhas de dados ficam separadas pelos subtotais)')
-        (inicio, fim, _titulo_bloco) = self.zonas[0]
+        inicio, fim, _titulo_bloco = self.zonas[0]
         if fim - inicio < 1:
             raise ValueError('o gráfico precisa de pelo menos uma linha de dados')
         nomes = [str(nome) for nome in c.colunas]
@@ -2827,7 +2895,7 @@ class _Folha:
 
     def csv(self):
         c = self.calculo
-        (corpos, com_euro) = ([], False)
+        corpos, com_euro = ([], False)
         for i in c.colunas_numericas() | set(c.totais):
             for r in self.dados:
                 original = self.grelha[r][i]
@@ -2849,7 +2917,7 @@ class _Folha:
         saida = io.StringIO()
         escritor = csv.writer(saida, delimiter=';', lineterminator='\n')
         somas = 0
-        for (r, tipo) in enumerate(self.tipos):
+        for r, tipo in enumerate(self.tipos):
             if tipo in ('cabecalho', 'titulo'):
                 escritor.writerow(['' if v is None else v for v in self.grelha[r]])
             elif tipo == 'dados':
@@ -2868,7 +2936,7 @@ class _Folha:
                     valores = self.subtotais[somas]
                     somas += 1
                 else:
-                    (rotulo, valores) = (c.rotulo_total, self.total)
+                    rotulo, valores = (c.rotulo_total, self.total)
                 for i in c.totais:
                     fila[i] = texto(i, valores[i])
                 if self.coluna_do_rotulo is not None:
@@ -2928,21 +2996,25 @@ def validar_ficheiro(formato, dados):
             raise ValueError('o ficheiro ficou vazio')
         return None
     return None
-_TITULO_RE = re.compile('^(#{1,6})\\s+(.*?)\\s*#*\\s*$')
+_TITULO_RE = re.compile('^(#{1,6})\\s(.*)$')
 _MARCA_RE = re.compile('^\\s*[-*+]\\s+(.*)$')
 _NUMERO_RE = re.compile('^\\s*\\d+[.)]\\s+(.*)$')
 _HR_RE = re.compile('^\\s*([-*_])(\\s*\\1){2,}\\s*$')
-_TABELA_SEP_RE = re.compile('^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$')
+_TABELA_SEP_RE = re.compile('^\\s*(?:\\|\\s*)?:?-{2,}:?\\s*(?:\\|\\s*:?-{2,}:?\\s*)*(?:\\|\\s*)?$')
 _ENTIDADE_RE = re.compile('&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});')
 _BR_RE = re.compile('<br\\s*/?>', re.I)
 _CODIGO_EM_LINHA_RE = re.compile('(`[^`]+`)')
 
 def _sem_entidades(texto):
     partes = _CODIGO_EM_LINHA_RE.split(texto)
-    return ''.join((p if i % 2 else _ENTIDADE_RE.sub(lambda m: _html.unescape(m.group()), _BR_RE.sub('\n', p)) for (i, p) in enumerate(partes)))
+    return ''.join((p if i % 2 else _ENTIDADE_RE.sub(lambda m: _html.unescape(m.group()), _BR_RE.sub('\n', p)) for i, p in enumerate(partes)))
 
 def _quebras_limpas(texto):
-    return re.sub('[ \\t]*\\n[ \\t]*', '\n', texto).strip('\n')
+    if '\n' not in texto:
+        return texto
+    primeira, *meio, ultima = texto.split('\n')
+    linhas = [primeira.rstrip(' \t'), *(linha.strip(' \t') for linha in meio), ultima.lstrip(' \t')]
+    return '\n'.join(linhas).strip('\n')
 
 def _texto_limpo(valor):
     if not isinstance(valor, str):
@@ -2957,7 +3029,7 @@ def _titulo_limpo(titulo):
     return _sem_entidades(titulo) if isinstance(titulo, str) else titulo
 
 def analisar_markdown(texto):
-    (blocos, paragrafo, lista, tipo_lista) = ([], [], [], None)
+    blocos, paragrafo, lista, tipo_lista = ([], [], [], None)
     linhas = (texto or '').replace('\r\n', '\n').split('\n')
     i = 0
 
@@ -2968,7 +3040,7 @@ def analisar_markdown(texto):
             paragrafo = []
         if lista:
             blocos.append((tipo_lista, lista))
-            (lista, tipo_lista) = ([], None)
+            lista, tipo_lista = ([], None)
     while i < len(linhas):
         linha = linhas[i]
         if linha.strip().startswith('```'):
@@ -2993,7 +3065,7 @@ def analisar_markdown(texto):
         m = _TITULO_RE.match(linha)
         if m:
             fechar()
-            blocos.append(('titulo', len(m.group(1)), _quebras_limpas(_sem_entidades(m.group(2)))))
+            blocos.append(('titulo', len(m.group(1)), _quebras_limpas(_sem_entidades(texto_do_titulo(m.group(2))))))
         elif _HR_RE.match(linha):
             fechar()
             blocos.append(('hr',))
@@ -3028,6 +3100,12 @@ def _tabela_do_markdown(conteudo):
         if bloco[0] == 'tabela':
             return bloco[1]
     return []
+_VAZIAS_A_MAIS = 100000
+
+def _quase_so_vazias(linhas):
+    escritas = sum((len(fila) for fila in linhas))
+    vazias = max((len(fila) for fila in linhas), default=0) * len(linhas) - escritas
+    return vazias > _VAZIAS_A_MAIS and vazias > 4 * escritas
 
 def _markdown_da_tabela(linhas):
     if not linhas:
@@ -3040,7 +3118,7 @@ _INLINE_RE = re.compile('(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|`[^`]+`|(?<!\\w)__(?=\\S
 
 def _trechos(texto):
     saida = []
-    for (n, parte) in enumerate(_INLINE_RE.split(texto)):
+    for n, parte in enumerate(_INLINE_RE.split(texto)):
         if not parte:
             continue
         if n % 2 == 0:
@@ -3054,48 +3132,115 @@ def _trechos(texto):
     return saida
 
 def _sem_marcas(texto):
-    return ''.join((t for (t, _b, _i, _c) in _trechos(texto)))
+    return ''.join((t for t, _b, _i, _c in _trechos(texto)))
+_W_TCPR, _W_TCW, _W_GRID_SPAN = (_w('tcPr'), _w('tcW'), _w('gridSpan'))
+_W_T, _W_TAB, _W_BR = (_w('t'), _w('tab'), _w('br'))
+_W_B, _W_I, _W_SZ, _W_RFONTS = (_w('b'), _w('i'), _w('sz'), _w('rFonts'))
+_W_VAL, _W_W, _W_TYPE = (_w('val'), _w('w'), _w('type'))
+_XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
+_LETRA_DO_CODIGO = 'Courier New'
+_LINHA_OU_TABULACAO_RE = re.compile('([\\n\\r\\t])')
+
+def trecho_word(p, texto, negrito=None, italico=None, letra=None, pontos=None):
+    r = etree.SubElement(p, _W_R)
+    if letra or pontos or negrito is not None or (italico is not None):
+        formato = etree.SubElement(r, _W_RPR)
+        if letra:
+            etree.SubElement(formato, _W_RFONTS, {_w('ascii'): letra, _w('hAnsi'): letra})
+        for etiqueta, ligado in ((_W_B, negrito), (_W_I, italico)):
+            if ligado is not None:
+                interruptor = etree.SubElement(formato, etiqueta)
+                if not ligado:
+                    interruptor.set(_W_VAL, '0')
+        if pontos:
+            etree.SubElement(formato, _W_SZ).set(_W_VAL, str(pontos * 2))
+    for pedaco in _LINHA_OU_TABULACAO_RE.split(texto):
+        if pedaco == '\t':
+            etree.SubElement(r, _W_TAB)
+        elif pedaco in ('\n', '\r'):
+            etree.SubElement(r, _W_BR)
+        elif pedaco:
+            t = etree.SubElement(r, _W_T)
+            t.text = pedaco
+            if pedaco.strip() != pedaco:
+                t.set(_XML_SPACE, 'preserve')
+
+def _paragrafo_docx(p, texto, negrito=False):
+    for t, b, i, c in _trechos(texto):
+        trecho_word(p, t, b or negrito, i, _LETRA_DO_CODIGO if c else None)
+
+class CorpoWord:
+
+    def __init__(self, doc):
+        self._doc, self._estilos = (doc, {})
+        self._fim = doc.element.body.get_or_add_sectPr()
+        self._largura = doc._block_width
+
+    def _estilo(self, nome, tipo):
+        if nome not in self._estilos:
+            self._estilos[nome] = self._doc.part.get_style_id(nome, tipo)
+        return self._estilos[nome]
+
+    def paragrafo(self, estilo=None):
+        p = ElementoWord('w:p')
+        self._fim.addprevious(p)
+        if estilo:
+            p.style = self._estilo(estilo, WD_STYLE_TYPE.PARAGRAPH)
+        return p
+
+    def tabela(self, linhas):
+        colunas = max((len(fila) for fila in linhas))
+        tabela = CT_Tbl.new_tbl(0, colunas, self._largura)
+        tabela.tblStyle_val = self._estilo('Table Grid', WD_STYLE_TYPE.TABLE)
+        self._fim.addprevious(tabela)
+        largura = tabela.tblGrid[0].get(_W_W)
+        juntar = _quase_so_vazias(linhas)
+        for n, fila in enumerate(linhas):
+            linha = etree.SubElement(tabela, _W_TR)
+            for texto in fila:
+                self._celula(linha, largura, texto, negrito=n == 0)
+            falta = colunas - len(fila)
+            if falta and juntar:
+                self._celula(linha, largura, ocupa=falta)
+            else:
+                for _ in range(falta):
+                    self._celula(linha, largura)
+
+    @staticmethod
+    def _celula(linha, largura, texto='', negrito=False, ocupa=1):
+        celula = etree.SubElement(linha, _W_TC)
+        propriedades = etree.SubElement(celula, _W_TCPR)
+        etree.SubElement(propriedades, _W_TCW, {_W_TYPE: 'dxa', _W_W: largura})
+        if ocupa > 1:
+            etree.SubElement(propriedades, _W_GRID_SPAN).set(_W_VAL, str(ocupa))
+        p = etree.SubElement(celula, _W_P)
+        etree.SubElement(p, _W_R)
+        _paragrafo_docx(p, texto, negrito)
 
 def _gerar_docx(blocos):
     doc = Document()
     for seccao in doc.sections:
-        (seccao.page_width, seccao.page_height) = (Mm(210), Mm(297))
+        seccao.page_width, seccao.page_height = (Mm(210), Mm(297))
+    corpo = CorpoWord(doc)
     for bloco in blocos:
         tipo = bloco[0]
         if tipo == 'titulo':
-            doc.add_heading(bloco[2], level=min(bloco[1], 4))
+            p = corpo.paragrafo(f'Heading {min(bloco[1], 4)}')
+            if bloco[2]:
+                trecho_word(p, bloco[2])
         elif tipo == 'paragrafo':
-            _paragrafo_docx(doc.add_paragraph(), bloco[1])
+            _paragrafo_docx(corpo.paragrafo(), bloco[1])
         elif tipo in ('lista', 'numerada'):
             estilo = 'List Bullet' if tipo == 'lista' else 'List Number'
             for item in bloco[1]:
-                _paragrafo_docx(doc.add_paragraph(style=estilo), item)
+                _paragrafo_docx(corpo.paragrafo(estilo), item)
         elif tipo == 'tabela':
-            linhas = bloco[1]
-            colunas = max((len(l) for l in linhas))
-            tabela = doc.add_table(rows=len(linhas), cols=colunas)
-            tabela.style = 'Table Grid'
-            for (r, fila) in enumerate(linhas):
-                for c in range(colunas):
-                    celula = tabela.cell(r, c)
-                    celula.text = ''
-                    _paragrafo_docx(celula.paragraphs[0], fila[c] if c < len(fila) else '', negrito=r == 0)
+            corpo.tabela(bloco[1])
         elif tipo == 'codigo':
-            p = doc.add_paragraph()
-            run = p.add_run(bloco[1])
-            run.font.name = 'Courier New'
-            run.font.size = Pt(9)
+            trecho_word(corpo.paragrafo(), bloco[1], letra=_LETRA_DO_CODIGO, pontos=9)
         elif tipo == 'hr':
-            doc.add_paragraph('_' * 40)
+            trecho_word(corpo.paragrafo(), '_' * 40)
     return _bytes(doc)
-
-def _paragrafo_docx(p, texto, negrito=False):
-    for (t, b, i, c) in _trechos(texto):
-        run = p.add_run(t)
-        run.bold = b or negrito
-        run.italic = i
-        if c:
-            run.font.name = 'Courier New'
 
 def _diapositivos(blocos, titulo):
     diapositivos = []
@@ -3127,6 +3272,9 @@ def _diapositivos(blocos, titulo):
         elif tipo in ('lista', 'numerada'):
             for item in bloco[1]:
                 ponto(_sem_marcas(item), nivel=1)
+        elif tipo == 'tabela' and _quase_so_vazias(bloco[1]):
+            for fila in bloco[1]:
+                ponto(_sem_marcas(' | '.join(fila)), nivel=1)
         elif tipo == 'tabela':
             if not diapositivos:
                 novo(titulo)
@@ -3138,12 +3286,12 @@ def _diapositivos(blocos, titulo):
     return diapositivos
 
 def diapositivos_do_markdown(texto):
-    return [{'titulo': t, 'pontos': [i[1] for i in itens if i[0] == 'ponto'], 'tabela': any((i[0] == 'tabela' for i in itens))} for (t, itens, _n) in _diapositivos(analisar_markdown(texto), None)]
+    return [{'titulo': t, 'pontos': [i[1] for i in itens if i[0] == 'ponto'], 'tabela': any((i[0] == 'tabela' for i in itens))} for t, itens, _n in _diapositivos(analisar_markdown(texto), None)]
 
 def _gerar_pptx(blocos, titulo):
     diapositivos = _diapositivos(blocos, titulo)
     prs = Presentation()
-    for (n, (texto, itens, de_um_titulo_1)) in enumerate(diapositivos):
+    for n, (texto, itens, de_um_titulo_1) in enumerate(diapositivos):
         texto = texto or titulo or 'Documento'
         if any((item[0] == 'tabela' for item in itens)):
             _diapositivo_com_tabela(prs, texto, itens)
@@ -3187,7 +3335,7 @@ def _letra_do_corpo(pontos, largura, altura):
     util = largura - _PPTX_MARGENS_LADOS
     for tamanho in _PPTX_LETRAS_DO_CORPO:
         ocupado = 0.0
-        for (_tipo, texto, nivel) in pontos:
+        for _tipo, texto, nivel in pontos:
             letra = tamanho if nivel == 0 else max(12, tamanho - 4)
             recuo = _PPTX_RECUO_DO_NIVEL.get(nivel, _PPTX_RECUO_DO_NIVEL[1])
             ocupado += (_linhas_estimadas(texto, util - recuo, letra, _PPTX_LETRA_DO_TEXTO) + 0.2) * letra * 1.2
@@ -3200,12 +3348,12 @@ def _corpo_pptx(forma, itens):
     if not pontos:
         _tirar_forma(forma)
         return
-    if all((nivel >= 1 for (_tipo, _texto, nivel) in pontos)):
-        pontos = [(tipo, texto, nivel - 1) for (tipo, texto, nivel) in pontos]
+    if all((nivel >= 1 for _tipo, _texto, nivel in pontos)):
+        pontos = [(tipo, texto, nivel - 1) for tipo, texto, nivel in pontos]
     tamanho = _letra_do_corpo(pontos, forma.width, forma.height)
     corpo = forma.text_frame
     corpo.clear()
-    for (i, (_tipo, texto, nivel)) in enumerate(pontos):
+    for i, (_tipo, texto, nivel) in enumerate(pontos):
         p = corpo.paragraphs[0] if i == 0 else corpo.add_paragraph()
         p.text = texto
         p.level = nivel
@@ -3223,7 +3371,7 @@ def _linhas_estimadas(texto, largura, tamanho_pt, letra=0.5):
 
 def _diapositivo_com_tabela(prs, titulo, itens):
     area = prs.slide_layouts[1].placeholders[1]
-    (esquerda, largura, fundo) = (area.left, area.width, area.top + area.height)
+    esquerda, largura, fundo = (area.left, area.width, area.top + area.height)
     slide = prs.slides.add_slide(prs.slide_layouts[5])
     slide.shapes.title.text = titulo
     y = area.top
@@ -3235,7 +3383,7 @@ def _diapositivo_com_tabela(prs, titulo, itens):
             grupos.append(('pontos', [item[1:]]))
         else:
             grupos.append(item)
-    for (tipo, conteudo) in grupos:
+    for tipo, conteudo in grupos:
         if tipo == 'pontos':
             y += _caixa_de_pontos(slide, conteudo, esquerda, y, largura) + _PPTX_FOLGA
         else:
@@ -3243,14 +3391,14 @@ def _diapositivo_com_tabela(prs, titulo, itens):
 
 def _caixa_de_pontos(slide, pontos, esquerda, topo, largura):
     altura_pt = _PPTX_MARGENS_CAIXA_PT
-    for (texto, nivel) in pontos:
+    for texto, nivel in pontos:
         tamanho = _PPTX_TEXTO_PT.get(nivel, _PPTX_TEXTO_PT[1])
         altura_pt += _linhas_estimadas(texto, largura - Inches(0.5) * nivel, tamanho) * tamanho * 1.2
     altura = Pt(altura_pt)
     caixa = slide.shapes.add_textbox(esquerda, topo, largura, altura)
     quadro = caixa.text_frame
     quadro.word_wrap = True
-    for (i, (texto, nivel)) in enumerate(pontos):
+    for i, (texto, nivel) in enumerate(pontos):
         p = quadro.paragraphs[0] if i == 0 else quadro.add_paragraph()
         if nivel:
             ppr = p._p.get_or_add_pPr()
@@ -3277,7 +3425,7 @@ def _tabela_pptx(slide, linhas, esquerda, topo, largura, disponivel):
             numericas.add(c)
 
     def alturas_com(tamanho):
-        return [max((_linhas_estimadas(t, larguras[c] - _PPTX_MARGENS_CELULA_LADOS, tamanho) for (c, t) in enumerate(fila))) * tamanho * 1.2 + _PPTX_MARGENS_CAIXA_PT for fila in textos]
+        return [max((_linhas_estimadas(t, larguras[c] - _PPTX_MARGENS_CELULA_LADOS, tamanho) for c, t in enumerate(fila))) * tamanho * 1.2 + _PPTX_MARGENS_CAIXA_PT for fila in textos]
     tamanho = _PPTX_LETRA_TABELA_PT[-1]
     for candidato in _PPTX_LETRA_TABELA_PT:
         if Pt(sum(alturas_com(candidato))) <= disponivel:
@@ -3285,18 +3433,18 @@ def _tabela_pptx(slide, linhas, esquerda, topo, largura, disponivel):
             break
     alturas = [Pt(a) for a in alturas_com(tamanho)]
     forma = slide.shapes.add_table(len(textos), colunas, esquerda, topo, largura, sum(alturas))
-    tabela = forma.table
-    for (c, w) in enumerate(larguras):
-        tabela.columns[c].width = w
-    for (r, a) in enumerate(alturas):
-        tabela.rows[r].height = a
-    for (r, fila) in enumerate(originais):
-        for (c, original) in enumerate(fila):
-            p = tabela.cell(r, c).text_frame.paragraphs[0]
+    tabela = forma.table._tbl
+    for coluna, w in zip(tabela.tblGrid.gridCol_lst, larguras):
+        coluna.w = w
+    filas = forma.table.rows
+    for tr, altura, fila in zip(tabela.tr_lst, alturas, originais):
+        tr.h = altura
+        for c, (celula, original) in enumerate(zip(LinhaPptx(tr, filas).cells, fila)):
+            p = celula.text_frame.paragraphs[0]
             if c in numericas:
                 p.alignment = PP_ALIGN.RIGHT
-            for (t, negrito, italico, _codigo) in _trechos(original):
-                for (n, pedaco) in enumerate(t.split('\n')):
+            for t, negrito, italico, _codigo in _trechos(original):
+                for n, pedaco in enumerate(t.split('\n')):
                     if n:
                         p.add_line_break()
                     run = p.add_run()
@@ -3311,7 +3459,7 @@ def _tabela_pptx(slide, linhas, esquerda, topo, largura, disponivel):
 
 def _html_inline(texto, quebra='<br>'):
     partes = []
-    for (t, b, i, c) in _trechos(texto):
+    for t, b, i, c in _trechos(texto):
         t = _html.escape(t).replace('\n', quebra)
         if c:
             t = f'<code>{t}</code>'
@@ -3349,7 +3497,7 @@ def _gerar_html(blocos, titulo):
             partes.append('<hr/>')
     estilo = 'body{font-family:Helvetica,Arial,sans-serif;font-size:11pt;color:#222;margin:20mm}h1{font-size:20pt}h2{font-size:16pt}h3{font-size:13pt}table{border-collapse:collapse;width:100%;margin:8pt 0}th,td{border:1px solid #999;padding:4pt 6pt;text-align:left;vertical-align:top;white-space:pre-line}th{background:#eee}pre,code{font-family:Courier,monospace;font-size:9.5pt}pre{background:#f5f5f5;padding:6pt;white-space:pre-wrap}'
     cabeca = f'<title>{_html.escape(titulo)}</title>' if titulo else ''
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"/>{cabeca}<style>{estilo}</style></head><body>{''.join(partes)}</body></html>"""
+    return f'<!DOCTYPE html><html><head><meta charset="utf-8"/>{cabeca}<style>{estilo}</style></head><body>{''.join(partes)}</body></html>'
 
 def html_para_editar(texto):
     partes = []
@@ -3357,17 +3505,25 @@ def html_para_editar(texto):
         tipo = bloco[0]
         if tipo == 'titulo':
             n = min(max(bloco[1], 1), 6)
-            partes.append(f"<h{n}>{_html_inline(bloco[2]) or '<br>'}</h{n}>")
+            partes.append(f'<h{n}>{_html_inline(bloco[2]) or '<br>'}</h{n}>')
         elif tipo == 'paragrafo':
-            partes.append(f"<p>{(_html_inline(bloco[1]) if bloco[1].strip() else '<br>')}</p>")
+            partes.append(f'<p>{(_html_inline(bloco[1]) if bloco[1].strip() else '<br>')}</p>')
         elif tipo in ('lista', 'numerada'):
             tag = 'ul' if tipo == 'lista' else 'ol'
-            itens = ''.join((f"<li>{_html_inline(i) or '<br>'}</li>" for i in bloco[1]))
+            itens = ''.join((f'<li>{_html_inline(i) or '<br>'}</li>' for i in bloco[1]))
             partes.append(f'<{tag}>{itens}</{tag}>')
         elif tipo == 'tabela':
-            colunas = max((len(f) for f in bloco[1]))
-            filas = ''.join(('<tr>' + ''.join(('<td><p>' + ((_html_inline(f[c]) if c < len(f) and f[c].strip() else '') or '<br>') + '</p></td>' for c in range(colunas))) + '</tr>' for f in bloco[1]))
-            partes.append(f'<table class="table table-bordered o_table"><tbody>{filas}</tbody></table>')
+            colunas, juntar = (max((len(f) for f in bloco[1])), _quase_so_vazias(bloco[1]))
+            filas = []
+            for f in bloco[1]:
+                celulas = [f'<td><p>{(_html_inline(c) if c.strip() else '') or '<br>'}</p></td>' for c in f]
+                falta = colunas - len(f)
+                if falta and juntar:
+                    celulas.append(f'<td colspan="{falta}"><p><br></p></td>')
+                else:
+                    celulas += ['<td><p><br></p></td>'] * falta
+                filas.append(f'<tr>{''.join(celulas)}</tr>')
+            partes.append(f'<table class="table table-bordered o_table"><tbody>{''.join(filas)}</tbody></table>')
         elif tipo == 'codigo':
             partes.append(f'<pre>{_html.escape(bloco[1])}</pre>')
         elif tipo == 'hr':
@@ -3382,17 +3538,19 @@ _QUEBRA = ('\n', False, False, False)
 def _tag_html(el):
     return el.tag.lower() if isinstance(el.tag, str) else ''
 
-def _so_quebras_no_fim(saida):
-    for (texto, *_estilo) in reversed(saida):
-        if texto == '\n':
-            return True
-        if texto.strip():
-            return False
-    return True
+class _Trechos(list):
+    a_meio = False
+
+    def append(self, trecho):
+        super().append(trecho)
+        if trecho[0] == '\n':
+            self.a_meio = False
+        elif trecho[0].strip():
+            self.a_meio = True
 
 def _trechos_do_html(el, estilo=(False, False, False), saida=None, ignorar=()):
-    saida = [] if saida is None else saida
-    (negrito, italico, codigo) = estilo
+    saida = _Trechos() if saida is None else saida
+    negrito, italico, codigo = estilo
     tag = _tag_html(el)
     if tag in ('strong', 'b'):
         negrito = True
@@ -3409,12 +3567,12 @@ def _trechos_do_html(el, estilo=(False, False, False), saida=None, ignorar=()):
             saida.append(_QUEBRA)
         elif ftag and ftag not in _HTML_FORA_DO_TEXTO and (ftag not in ignorar):
             bloco = ftag in _HTML_BLOCOS
-            if bloco and (not _so_quebras_no_fim(saida)):
+            if bloco and saida.a_meio:
                 saida.append(_QUEBRA)
             if ftag == 'li':
                 saida.append(('• ', *meu))
             _trechos_do_html(filho, meu, saida)
-            if bloco and (not _so_quebras_no_fim(saida)):
+            if bloco and saida.a_meio:
                 saida.append(_QUEBRA)
         if filho.tail:
             saida.append((filho.tail, *meu))
@@ -3422,8 +3580,8 @@ def _trechos_do_html(el, estilo=(False, False, False), saida=None, ignorar=()):
 _PARECIDOS_COM_AS_MARCAS = str.maketrans({'*': '∗', '`': 'ˋ', '_': 'ˍ'})
 
 def _juntar_em_linha(juntos, trocar):
-    (partes, visivel) = ([], [])
-    for (texto, marca) in juntos:
+    partes, visivel = ([], [])
+    for texto, marca in juntos:
         if marca is None:
             partes.append('<br>')
             visivel.append('\n')
@@ -3440,25 +3598,29 @@ def _juntar_em_linha(juntos, trocar):
             partes.append(texto)
             visivel.append(texto)
     linha = re.sub(' {2,}', ' ', ''.join(partes)).strip(' ')
-    while linha.endswith('<br>'):
-        linha = linha[:-4].rstrip(' ')
-    return (linha, ''.join(visivel))
+    fim = len(linha)
+    while linha.endswith('<br>', 0, fim):
+        fim -= 4
+        while fim and linha[fim - 1] == ' ':
+            fim -= 1
+    return (linha[:fim], ''.join(visivel))
 
 def _markdown_em_linha(trechos):
     juntos = []
-    for (texto, negrito, italico, codigo) in trechos:
+    for texto, negrito, italico, codigo in trechos:
         if texto == '\n':
-            juntos.append(['\n', None])
+            juntos.append((['\n'], None))
             continue
         marca = '**' if negrito else '*' if italico else '`' if codigo else ''
         texto = _ESPACOS_HTML_RE.sub(' ', texto)
         if juntos and juntos[-1][1] == marca:
-            juntos[-1][0] += texto
+            juntos[-1][0].append(texto)
         else:
-            juntos.append([texto, marca])
-    (linha, visivel) = _juntar_em_linha(juntos, trocar=False)
+            juntos.append(([texto], marca))
+    juntos = [(''.join(textos), marca) for textos, marca in juntos]
+    linha, visivel = _juntar_em_linha(juntos, trocar=False)
     if ' '.join(_sem_marcas(linha.replace('<br>', '\n')).split()) != ' '.join(visivel.split()):
-        (linha, _visivel) = _juntar_em_linha(juntos, trocar=True)
+        linha, _visivel = _juntar_em_linha(juntos, trocar=True)
     return linha
 
 def _parece_estrutura(linha):
@@ -3494,7 +3656,9 @@ def _tabela_do_html(tabela):
     if not filas:
         return ''
     colunas = max((len(f) for f in filas))
-    linhas = ['| ' + ' | '.join(f + [''] * (colunas - len(f))) + ' |' for f in filas]
+    if not _quase_so_vazias(filas):
+        filas = [f + [''] * (colunas - len(f)) for f in filas]
+    linhas = ['| ' + ' | '.join(f) + ' |' for f in filas]
     linhas.insert(1, '|' + '---|' * colunas)
     return '\n'.join(linhas)
 
@@ -3504,12 +3668,13 @@ def _texto_do_pre(pre):
     return pre.text_content().strip('\n').replace('```', 'ˋˋˋ')
 
 def _blocos_do_html(contentor, saida):
-    soltos = []
+    soltos = _Trechos()
 
     def fechar_soltos():
-        if any((t == '\n' or t.strip() for (t, *_estilo) in soltos)):
+        nonlocal soltos
+        if any((t == '\n' or t.strip() for t, *_estilo in soltos)):
             saida.append(_paragrafo_do_html(soltos))
-        soltos.clear()
+        soltos = _Trechos()
     if contentor.text:
         soltos.append((contentor.text, False, False, False))
     for el in contentor:
@@ -3528,7 +3693,7 @@ def _blocos_do_html(contentor, saida):
             itens = []
             _itens_do_html(el, itens)
             if itens:
-                saida.append('\n'.join(((f'{n}. ' if tag == 'ol' else '- ') + item for (n, item) in enumerate(itens, 1))))
+                saida.append('\n'.join(((f'{n}. ' if tag == 'ol' else '- ') + item for n, item in enumerate(itens, 1))))
         elif tag == 'table':
             fechar_soltos()
             tabela = _tabela_do_html(el)

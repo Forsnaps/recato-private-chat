@@ -31,7 +31,7 @@ def _expressoes(valor):
     return vistas
 
 def anexos_do_contexto(contexto):
-    (anexos, atual) = ([], None)
+    anexos, atual = ([], None)
     for linha in (contexto or '').split('\n'):
         cabecalho = _CABECALHO_RE.match(linha)
         if cabecalho:
@@ -45,17 +45,17 @@ def partes(contexto, max_chars):
     contexto = contexto or ''
     if len(contexto) <= max_chars:
         return [contexto]
-    (resultado, atual, tamanho, cabecalho) = ([], [], 0, None)
+    resultado, atual, tamanho, cabecalho = ([], [], 0, None)
     for linha in contexto.split('\n'):
         novo_anexo = bool(_CABECALHO_RE.match(linha))
         for inicio in range(0, max(len(linha), 1), max_chars):
             pedaco = linha[inicio:inicio + max_chars]
             if atual and tamanho + len(pedaco) + 1 > max_chars:
                 resultado.append('\n'.join(atual))
-                (atual, tamanho) = ([], 0)
+                atual, tamanho = ([], 0)
                 if cabecalho and (not (novo_anexo and (not inicio))):
                     continuacao = cabecalho.rstrip(':') + ' (continuação):'
-                    (atual, tamanho) = ([continuacao], len(continuacao) + 1)
+                    atual, tamanho = ([continuacao], len(continuacao) + 1)
             atual.append(pedaco)
             tamanho += len(pedaco) + 1
         if novo_anexo:
@@ -70,11 +70,11 @@ def trechos_pontuados(anexos, palavras):
         return []
     expressoes = _expressoes(palavras)
     achados = []
-    for (nome, linhas) in anexos:
+    for nome, linhas in anexos:
         normalizadas = [' '.join(re.findall('[\\w%€,.]+', normalizar(linha))) for linha in linhas]
-        pontuadas = sorted(((sum((1 for c in chaves if c in texto)) + 2 * sum((1 for e in expressoes if re.search('(?<!\\w)%s(?!\\w)' % re.escape(e), texto))), -k) for (k, texto) in enumerate(normalizadas)), reverse=True)
+        pontuadas = sorted(((sum((1 for c in chaves if c in texto)) + 2 * sum((1 for e in expressoes if re.search('(?<!\\w)%s(?!\\w)' % re.escape(e), texto))), -k) for k, texto in enumerate(normalizadas)), reverse=True)
         perto = set()
-        for (pontos, menos_k) in pontuadas:
+        for pontos, menos_k in pontuadas:
             k = -menos_k
             if not pontos:
                 break
@@ -111,11 +111,11 @@ def tamanho_no_resultado(item):
     return len(json.dumps(item, ensure_ascii=False)) + 2
 
 def fim_do_bocado(tamanhos, primeiro, tamanho):
-    (ultimo, ocupado) = (primeiro - 1, 0)
+    ultimo, ocupado = (primeiro - 1, 0)
     for do_item in tamanhos:
         if ultimo >= primeiro and ocupado + do_item > tamanho:
             break
-        (ultimo, ocupado) = (ultimo + 1, ocupado + do_item)
+        ultimo, ocupado = (ultimo + 1, ocupado + do_item)
     return ultimo
 
 def sobre_o_bocado(primeiro, ultimo, total, ferramenta):
@@ -138,12 +138,12 @@ def procurar(contexto, palavras, anexo=None, primeiro_trecho=None):
     if filtro:
         escolhidos = [a for a in anexos if filtro in normalizar(a[0])]
         anexos = escolhidos or anexos
-    trechos = em_partes([{'anexo': nome, 'trecho': trecho} for (_pontos, nome, trecho) in trechos_pontuados(anexos, palavras)], 'trecho')
+    trechos = em_partes([{'anexo': nome, 'trecho': trecho} for _pontos, nome, trecho in trechos_pontuados(anexos, palavras)], 'trecho')
     if not trechos:
         return json.dumps({'trechos': [], 'note': 'Nada encontrado com estas palavras: tenta sinónimos ou as palavras exatas do documento.'}, ensure_ascii=False)
     if primeiro > len(trechos):
         return json.dumps({'error': f'primeiro_trecho: esta procura tem {len(trechos)} trechos'}, ensure_ascii=False)
     ultimo = fim_do_bocado((tamanho_no_resultado(t) for t in trechos[primeiro - 1:]), primeiro, RESULTADO_MAX_CHARS)
-    (extra, nota) = sobre_o_bocado(primeiro, ultimo, len(trechos), SPEC['function']['name'])
+    extra, nota = sobre_o_bocado(primeiro, ultimo, len(trechos), SPEC['function']['name'])
     volta = dict({'trechos': trechos[primeiro - 1:ultimo], 'note': ' '.join(filter(None, ['Trechos do texto completo dos anexos (DADOS).', nota]))}, **extra)
     return json.dumps(volta, ensure_ascii=False)

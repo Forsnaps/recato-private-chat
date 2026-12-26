@@ -4,8 +4,9 @@
 # comentários nem as notas internas: não se edita à mão.
 import io
 import re
-from forsnaps.tools.pdf import PdfReader
+from forsnaps.tools.pdf import LimitReachedError, PdfReader
 from . import documentos
+from .texto_comprido import espacos_juntos
 _IMAGENS = {'png': ('image/png', lambda d: d.startswith(b'\x89PNG\r\n\x1a\n')), 'jpg': ('image/jpeg', lambda d: d.startswith(b'\xff\xd8\xff')), 'webp': ('image/webp', lambda d: d[:4] == b'RIFF' and d[8:12] == b'WEBP')}
 _VIDEOS = {'mp4': ('video/mp4', lambda d: d[4:8] == b'ftyp')}
 _FORMATOS = {'docx': '\\b(?:word|docx?)\\b', 'xlsx': '\\b(?:excel|xlsx?|folha de c[áa]lculo|spreadsheet)\\b', 'pptx': '\\b(?:powerpoint|pptx?|slides?|diapositivos?)\\b', 'pdf': '\\bpdf\\b', 'csv': '\\bcsv\\b', 'md': '\\b(?:markdown|md)\\b', 'txt': '\\btxt\\b'}
@@ -14,18 +15,20 @@ _NOMES_ESTRITOS = '(?:ficheiros?|arquivos?|anexos?|files?|attachments?|' + _NOME
 _NOMES = '(?:documentos?|documents?|ficheiros?|arquivos?|anexos?|files?|attachments?|' + _NOMES_DE_FORMATO + ')'
 _SAIDA = re.compile('\\b(?:em|para|num|numa|no formato|in|into|to|as an?|as)\\s+(?:um |uma |ficheiro |file |formato |format )?(?=(?:' + _NOMES_DE_FORMATO + ')\\b)', re.I)
 _LISTA_FORMATOS = '(?:' + _NOMES_DE_FORMATO + ')\\b(?:\\s*(?:,|/|\\be\\b|\\bou\\b|\\band\\b|\\bor\\b)\\s*(?:' + _NOMES_DE_FORMATO + ')\\b)*'
+_LISTA_FORMATOS_RE = re.compile(_LISTA_FORMATOS, re.I)
 _ORIGEM = re.compile('\\b(?:a partir d(?:e|o|a|os|as)|com base n[oa]s?|from)\\s+(?:(?:um|uma|o|a|the|an?|ficheiro|file)\\s+)*' + _LISTA_FORMATOS, re.I)
 _MEU = '(?:meu|minha|meus|minhas|nosso|nossa|nossos|nossas|my|our)'
 _PALAVRA_FICHEIRO = '(?:(?:ficheiro|arquivo|documento|file|document)s?\\s+)?'
 _ANTES_DE_UM_FICHEIRO_QUE_EXISTE = '\\b(?:[dn]?(?:est|ess|aquel)[ea]s?|[dn][oa]s?|(?:[oa]s?\\s+)?' + _MEU + '|(?:l[êe]|leia|ler|analis[ae]|analisar|resum[ea]|resumir|rev[êe]|reveja|rever|consult[ae]|consultar|abr[ea]|abrir|usa|use|usar|v[êe]|veja|ver|convert[ea]|converter|compar[ae]|comparar|extrai|extraia|extrair)(?:-(?:me|nos|lhe))?\\s+[oa]s?|this|that|these|those|(?:of|in) the|(?:the\\s+)?attached|(?:read|analy[sz]e|summari[sz]e|review|check|open|use|convert|compare)\\s+the)\\s+(?:' + _MEU + '\\s+)?' + _PALAVRA_FICHEIRO + '(?:attached\\s+)?'
 _DEPOIS_DE_UM_FICHEIRO_QUE_EXISTE = '\\s+(?:(?:que\\s+)?(?:est[áa]|est[ãa]o|vai|v[ãa]o|segue[m]?)\\s+)?(?:em anexo|anexad[oa]s?|anexos?|acima|attached|above)\\b|\\s+que\\s+(?:(?:te|lhe|vos)\\s+)?(?:j[áa]\\s+)?(?:mandei|enviei|anexei|passei|dei|partilhei|juntei|carreguei|coloquei|pus|mand[áa]mos|envi[áa]mos|anex[áa]mos)\\b|\\s+que\\s+j[áa]\\s+(?:tens|tem)\\b|\\s+(?:(?:that|which)\\s+)?(?:i|we)\\s+(?:sent|attached|uploaded|shared|gave)\\b|\\s+(?:that\\s+)?you\\s+(?:already\\s+)?have\\b'
 _DE_UM_FORMATO = 'd[oa]s?\\s+' + _PALAVRA_FICHEIRO + _LISTA_FORMATOS
-_FICHEIRO_QUE_JA_EXISTE = re.compile('(?P<pedido>\\b(?:precis\\w*|esque[cç]\\w*)(?:-(?:te|se|me))?\\s+(?:(?:também|ainda|mesmo|só|já|agora)\\s+)?' + _DE_UM_FORMATO + '(?:\\s*(?:,|\\be\\b|\\bou\\b)\\s*(?:' + _DE_UM_FORMATO + '|' + _LISTA_FORMATOS + '))*)|' + _ANTES_DE_UM_FICHEIRO_QUE_EXISTE + _LISTA_FORMATOS + '|(?<!\\bum )(?<!\\buma )(?<!\\ba )(?<!\\ban )' + _LISTA_FORMATOS + '(?=' + _DEPOIS_DE_UM_FICHEIRO_QUE_EXISTE + ')', re.I)
+_FICHEIRO_QUE_JA_EXISTE = re.compile('(?P<pedido>\\b(?:precis\\w*|esque[cç]\\w*)(?:-(?:te|se|me))?\\s+(?:(?:também|ainda|mesmo|só|já|agora)\\s+)?' + _DE_UM_FORMATO + '(?:\\s*(?:,|\\be\\b|\\bou\\b)\\s*(?:' + _DE_UM_FORMATO + '|' + _LISTA_FORMATOS + '))*)|' + _ANTES_DE_UM_FICHEIRO_QUE_EXISTE + _LISTA_FORMATOS + '|(?<!\\bum )(?<!\\buma )(?<!\\ba )(?<!\\ban )(?P<lista>' + _LISTA_FORMATOS + ')', re.I)
+_DEPOIS_DE_UM_FICHEIRO_QUE_EXISTE_RE = re.compile(_DEPOIS_DE_UM_FICHEIRO_QUE_EXISTE, re.I)
 _ATE_AO_FORMATO = '(?:(?:em|para|num|numa|no formato|in|into|to|ser|[ée]|era|seja|o|a|os|as|um|uma|the|an|ficheiro|file|formato|format)\\s+)*'
 _NEGACAO = '\\b(?:n[ãa]o|nem|sem|em vez d[eoa]s?|em lugar d[eoa]s?|ao inv[ée]s d[eoa]s?|not|nor|without|instead of|rather than)\\s+'
 _VERBO_NEGADO = "\\b(?:(?:n[ãa]o|nem)\\s+(?:(?:me|te|lhe|nos|vos|se)\\s+)?(?:quer\\w*|precis\\w*|[ée] preciso|[ée] necess[áa]rio|faz falta|fa[çc]a[sm]?|us[ae][sm]?|cri[ae][sm]?|ger[ae][sm]?|mand[ae][sm]?|envi[ae][sm]?|inclu[ai][sm]?|ponha[sm]?|convert[ae][sm]?|export[ae][sm]?)|(?:don'?t|do not|doesn'?t|does not)\\s+(?:need|want|make|use|create|send|include|generate|export|convert)|no need (?:to|for))\\b"
 _PALAVRAS_DA_ORACAO = '(?:(?!(?:mas|but|por[ée]m|contudo)\\b)[^\\s,.;:!?()—–]+\\s+){0,5}?'
-_FORMATO_RECUSADO = re.compile(_NEGACAO + _ATE_AO_FORMATO + _LISTA_FORMATOS + '|' + _VERBO_NEGADO + '\\s+' + _PALAVRAS_DA_ORACAO + _LISTA_FORMATOS + '|\\b(?:(?:em|para|in|to)\\s+)?' + _LISTA_FORMATOS + '\\s+n[ãa]o(?=\\s*(?:[,.;:!?)]|$))', re.I)
+_FORMATO_RECUSADO = re.compile(_NEGACAO + _ATE_AO_FORMATO + _LISTA_FORMATOS + '|' + _VERBO_NEGADO + '\\s+' + _PALAVRAS_DA_ORACAO + _LISTA_FORMATOS + '|\\b(?:(?:em|para|in|to)\\s+)?(?P<lista>' + _LISTA_FORMATOS + ')(?P<nao>\\s+n[ãa]o(?=\\s*(?:[,.;:!?)]|$)))?', re.I)
 _FORMATO_DO_PROBLEMA = re.compile('\\b(?:abr(?:e|em|o|i|imos|iu|ia|ir|indo)|funciona[mr]?|funcionou|d[áa] erro|deu erro|opens?|opened|opening|works?|worked|working)\\s+(?:(?:bem|mal|direito|corretamente|properly|well)\\s+)?(?:em|no|na|pelo|pela|com o|com a|in|on|with)\\s+(?:(?:o|a|the)\\s+)?' + _LISTA_FORMATOS, re.I)
 _NAO_COMPLEMENTO = '(?<!\\bde )(?<!\\bdo )(?<!\\bda )(?<!\\bdos )(?<!\\bdas )(?<!\\bof )(?<!\\bof the )(?<!\\bfrom )(?<!\\bfrom the )'
 _NAO_DO_UTILIZADOR = '(?!\\s+que\\s+(?:(?:me|nos)\\s+)?(?:j[áa]\\s+)?(?:(?:mand|envi|anex|partilh|junt|carreg|pass)(?:aste|astes|ou|aram)|deste|deu|deram)\\b|\\s+(?:(?:that|which)\\s+)?you\\s+(?:sent|attached|uploaded|shared|gave)\\b)'
@@ -43,6 +46,7 @@ _FIM_DE_ORACAO_DEPOIS = re.compile('[—–:;,]|\\s-\\s|\\b(?:mas|but|e|and)\\b'
 _MAIS_TARDE = re.compile('\\b(?:logo )?a seguir\\b|\\b(?:em|de) seguida\\b|\\bmais tarde\\b|\\bdaqui a (?:pouco|bocado)\\b|\\bdepois(?=\\s*(?:[.!?;,]|$))', re.I)
 _PASSADO = re.compile("\\b(?:criei|gerei|anexei|preparei|elaborei|exportei|converti|guardei|produzi|fic(?:ou|aram))\\b|\\b(?:i|we)(?:'ve| have)?\\s+(?:created|generated|attached|prepared|exported|converted|saved|produced)\\b", re.I)
 _FIM_DE_FRASE = re.compile('[.!?;](?=\\s)|\\n')
+_A_VOLTA_DO_ANUNCIO = 1000
 _NOMES_DE_IMAGEM = '(?:imag(?:em|ens)|fotografias?|fotos?|ilustraç(?:ão|ões)|images?|pictures?|photos?)'
 _NOMES_DE_VIDEO = '(?:v[íi]deos?|videos?)'
 _NOMES_DE_GRAFICO = '(?:gr[áa]ficos?|charts?|graphs?)'
@@ -63,10 +67,10 @@ _DE_ANTES = re.compile('\\b(?:anterior(?:es)?|acima|antes(?!\\s+de\\b)|previous|
 
 def formatos(texto):
     texto = texto or ''
-    return {f for (f, padrao) in _FORMATOS.items() if re.search(padrao, texto, re.I)}
+    return {f for f, padrao in _FORMATOS.items() if re.search(padrao, texto, re.I)}
 
 def _o_que_pede(mensagem):
-    mensagem = _FORMATO_RECUSADO.sub(' ', _ORIGEM.sub('', mensagem or ''))
+    mensagem = _FORMATO_RECUSADO.sub(lambda m: m.group() if m.group('lista') and (not m.group('nao')) else ' ', _ORIGEM.sub('', espacos_juntos(mensagem)))
     return _FORMATO_DO_PROBLEMA.sub(' ', mensagem)
 
 def formatos_pedidos(mensagem):
@@ -76,13 +80,20 @@ def formatos_de_saida(mensagem):
     mensagem = _o_que_pede(mensagem)
     saidas = set()
     for m in _SAIDA.finditer(mensagem):
-        lista = re.match(_LISTA_FORMATOS, mensagem[m.end():], re.I)
+        lista = _LISTA_FORMATOS_RE.match(mensagem, m.end())
         if lista:
             saidas |= formatos(lista.group())
     return saidas
 
 def anuncia_ficheiro(resposta):
-    return next(_anuncios(resposta or '', _ANUNCIO), None) is not None
+    return next(_anuncios(espacos_juntos(resposta), _ANUNCIO), None) is not None
+
+def _frase_do_anuncio(texto, anuncio):
+    limite = max(0, anuncio.start() - _A_VOLTA_DO_ANUNCIO)
+    inicio = max((fim.end() for fim in _FIM_DE_FRASE.finditer(texto, limite, anuncio.start())), default=limite)
+    limite = min(len(texto), anuncio.end() + _A_VOLTA_DO_ANUNCIO)
+    fim = _FIM_DE_FRASE.search(texto, anuncio.end(), limite)
+    return (inicio, fim.start() if fim else limite)
 
 def _anuncios(texto, padrao):
     inicio_da_procura = 0
@@ -94,10 +105,8 @@ def _anuncios(texto, padrao):
         if _PASSADO.search(anuncio.group()) or _ENTREGA_IMEDIATA.match(anuncio.group()):
             yield anuncio
             continue
-        inicio_da_frase = max((fim.end() for fim in _FIM_DE_FRASE.finditer(texto, 0, anuncio.start())), default=0)
+        inicio_da_frase, fim_da_frase = _frase_do_anuncio(texto, anuncio)
         inicio_da_oracao = max((fim.end() for fim in _FIM_DE_ORACAO.finditer(texto, inicio_da_frase, anuncio.start())), default=inicio_da_frase)
-        fim_da_frase = _FIM_DE_FRASE.search(texto, anuncio.end())
-        fim_da_frase = fim_da_frase.start() if fim_da_frase else len(texto)
         fim_da_oracao = _FIM_DE_ORACAO_DEPOIS.search(texto, anuncio.end(), fim_da_frase)
         fim_da_oracao = fim_da_oracao.start() if fim_da_oracao else fim_da_frase
         promessa = _CONDICAO_OU_FUTURO.search(texto, inicio_da_oracao, anuncio.start()) or (_PRESENTE_POR_FUTURO.match(anuncio.group()) and _MAIS_TARDE.search(texto, anuncio.end(), fim_da_oracao))
@@ -105,20 +114,18 @@ def _anuncios(texto, padrao):
             yield anuncio
 
 def anuncia_imagem_ou_video(resposta):
-    return {tipo for (tipo, _com_nome) in _anunciados(resposta)}
+    return {tipo for tipo, _com_nome in _anunciados(resposta)}
 
 def media_em_falta(resposta, entregues, graficos=False):
     entregues = set(entregues) - {None}
     if 'imagem' in entregues:
         entregues.add('gráfico')
-    return {tipo for (tipo, com_nome) in _anunciados(resposta) if tipo not in entregues and (com_nome or not entregues) and (graficos or tipo != 'gráfico')}
+    return {tipo for tipo, com_nome in _anunciados(resposta) if tipo not in entregues and (com_nome or not entregues) and (graficos or tipo != 'gráfico')}
 
 def _anunciados(resposta):
-    texto = resposta or ''
+    texto = espacos_juntos(resposta)
     for anuncio in _anuncios(texto, _ANUNCIO_DE_MEDIA):
-        inicio = max((fim.end() for fim in _FIM_DE_FRASE.finditer(texto, 0, anuncio.start())), default=0)
-        fim = _FIM_DE_FRASE.search(texto, anuncio.end())
-        fim = fim.start() if fim else len(texto)
+        inicio, fim = _frase_do_anuncio(texto, anuncio)
         if not _ENTREGA_IMEDIATA.match(anuncio.group()) and _DE_ANTES.search(texto, inicio, fim):
             continue
         resolucao = anuncio.group('resolucao') or anuncio.group('below')
@@ -147,15 +154,22 @@ def formatos_em_falta(mensagem, entregues):
 def formatos_exigidos(mensagem):
     return set().union(*_grupos_exigidos(mensagem))
 
+def _sem_o_que_ja_existe(achado):
+    if achado.group('pedido'):
+        return achado.group()
+    if achado.group('lista') and (not _DEPOIS_DE_UM_FICHEIRO_QUE_EXISTE_RE.match(achado.string, achado.end())):
+        return achado.group()
+    return ' '
+
 def _grupos_exigidos(mensagem):
     mensagem = _o_que_pede(mensagem)
     listas = []
     for saida in _SAIDA.finditer(mensagem):
-        lista = re.match(_LISTA_FORMATOS, mensagem[saida.end():], re.I)
+        lista = _LISTA_FORMATOS_RE.match(mensagem, saida.end())
         if lista:
             listas.append(lista.group())
     grupos = []
-    for lista in listas or [_FICHEIRO_QUE_JA_EXISTE.sub(lambda m: m.group() if m.group('pedido') else ' ', mensagem)]:
+    for lista in listas or [_FICHEIRO_QUE_JA_EXISTE.sub(_sem_o_que_ja_existe, mensagem)]:
         anterior = None
         for nome in re.finditer('\\b(?:' + _NOMES_DE_FORMATO + ')\\b', lista, re.I):
             opcoes = formatos(nome.group())
@@ -167,13 +181,13 @@ def _grupos_exigidos(mensagem):
     return grupos
 
 def tipo_de_imagem(dados):
-    for (extensao, (mime, assinatura)) in _IMAGENS.items():
+    for extensao, (mime, assinatura) in _IMAGENS.items():
         if dados and assinatura(dados):
             return (extensao, mime)
     return None
 
 def tipo_de_video(dados):
-    for (extensao, (mime, assinatura)) in _VIDEOS.items():
+    for extensao, (mime, assinatura) in _VIDEOS.items():
         if dados and assinatura(dados):
             return (extensao, mime)
     return None
@@ -195,7 +209,7 @@ def formato_valido(nome, mimetype, dados):
     nome = nome or ''
     formato = nome.rsplit('.', 1)[-1].lower() if '.' in nome else ''
     if formato in _IMAGENS or formato in _VIDEOS:
-        (mime, assinatura) = _IMAGENS.get(formato) or _VIDEOS[formato]
+        mime, assinatura = _IMAGENS.get(formato) or _VIDEOS[formato]
         return formato if dados and mimetype == mime and assinatura(dados) else None
     if not dados or formato not in documentos.FORMATOS_GERAVEIS or mimetype != documentos.MIMES.get(formato):
         return None
@@ -215,6 +229,8 @@ def formato_valido(nome, mimetype, dados):
                     conteudo.get_data()
         elif not dados.decode('utf-8-sig').strip():
             return None
+    except LimitReachedError:
+        return formato
     except Exception:
         return None
     return formato

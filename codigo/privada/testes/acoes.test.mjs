@@ -163,6 +163,15 @@ test('cada pedido de mudança pede uma ação nova, e a nota de cada resposta di
   const normal = 'Sem notas aqui [nem estas: 1, 2].  ';
   assert.equal(semNotaDasAcoes(normal), normal, 'o resto do texto fica tal e qual');
   assert.equal(semNotaDasAcoes(null), null);
+  // Várias notas, uma dentro da outra ou por fechar; e milhares de espaços não prendem o ecrã (23/12/2026).
+  assert.equal(semNotaDasAcoes('A.\n\n[Na app, nesta resposta: x — feita] \n[In the app, in this reply: y — done] B. '), 'A. B.');
+  assert.equal(semNotaDasAcoes('A [Na app, nesta resposta: [Na app, nesta resposta: x] B]'), 'A B]');
+  assert.equal(semNotaDasAcoes('A [Na app, nesta resposta: x  '), 'A [Na app, nesta resposta: x  ');
+  const espacos = `A${' '.repeat(200000)}B`;
+  const antes = performance.now();
+  assert.equal(semNotaDasAcoes(espacos), espacos);
+  assert.equal(semNotaDasAcoes(`${'[Na app, nesta resposta: '.repeat(8000)}]`), '');
+  assert.ok(performance.now() - antes < 2000);
 });
 
 test('o carregador faz a ação na página e devolve o resultado em texto; a que muda dados, só com o «sim»', async () => {

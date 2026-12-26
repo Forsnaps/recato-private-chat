@@ -1,10 +1,11 @@
 // As rotas do Recato que o ecrã da conversa privada usa (fs_chat_autonomo,
 // controllers/privada.py), sempre com a sessão da conversa privada. Tudo o
 // que vai daqui para lá já vai cifrado, exceto o consumo de tokens (quantos
-// entraram, quantos saíram e quantos da entrada vieram da cache),
-// as pesquisas na web que a pessoa confirma (só a frase ou o endereço) e os
-// avisos de uma falha do código do ecrã (falhas.js: só o tipo e o sítio do
-// erro no código e a versão do ecrã, nunca a mensagem nem nada da conversa).
+// entraram, quantos saíram e quantos da entrada vieram da cache), as
+// pesquisas na web que a pessoa confirma (só o que ela vê: a frase e o site,
+// ou o endereço e o que se procura na página) e os avisos de uma falha do
+// código do ecrã (falhas.js: só o tipo e o sítio do erro no código e a versão
+// do ecrã, nunca a mensagem nem nada da conversa).
 
 /** As esperas (ms) antes de voltar a dizer o consumo de um pedido que o carteiro ainda não deu por acabado (a
  *  resposta chegou inteira ao ecrã primeiro, 30/10/2026). Sem fim (D7, 05/12/2026: eram só estas quatro, e depois

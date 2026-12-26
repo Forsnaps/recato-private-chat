@@ -203,8 +203,10 @@ test('read_document, edit_document e procurar_nos_anexos: o código do chat; a c
       text: 'O preço é de 1 500 €.' }] }, { python, ficheiros, bytesDe, novoId: () => 20, autor: 'Recato',
       etapa: (e) => etapas.push(e) });
     assert.deepEqual(JSON.parse(editado.saida), { ok: true, attachment_id: 20, name: 'contrato (editado).docx',
-      applied: 1, ignored: [], note: 'A cópia editada segue anexada à tua resposta (o original não mudou). Diz ao '
-        + 'utilizador o que alteraste e que a pode descarregar.' });
+      applied: 1, ignored: [], note: 'Responde na língua em que o utilizador te escreve (a da mensagem dele, não a '
+        + 'desta nota). A cópia editada segue anexada à tua resposta (o original não mudou). Diz ao utilizador o que '
+        + 'alteraste e que a pode descarregar. Ex.: a quem escreve em inglês, «Here is the edited copy — it is ready '
+        + 'to download.»' });
     assert.deepEqual(etapas, ['A editar contrato.docx…']);
     assert.equal(editado.ficheiro.nome, 'contrato (editado).docx');
     const releitura = await lerAnexos([{ nome: 'editado.docx', mime: '', dados: editado.ficheiro.dados }],

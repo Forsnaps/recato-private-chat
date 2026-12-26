@@ -260,8 +260,17 @@ export const avisoDasAcoes = (lingua = 'pt') => AVISO_DAS_ACOES[lingua === 'pt' 
  *  respostas anteriores, escreveu uma no fim da sua). Só as notas inteiras, em qualquer das línguas. */
 export function semNotaDasAcoes(texto) {
   if (typeof texto !== 'string') return texto;
-  const limpo = texto.replace(/\s*\[(?:Na app, nesta resposta|In the app, in this reply):[^\]]*\]/g, '');
-  return limpo === texto ? texto : limpo.trimEnd();
+  // Sem uma regra que leia os espaços antes da nota: com milhares deles parava o ecrã (23/12/2026).
+  let limpo = '';
+  let ate = 0;
+  for (const nota of texto.matchAll(/\[(?:Na app, nesta resposta|In the app, in this reply):/g)) {
+    if (nota.index < ate) continue;
+    const fim = texto.indexOf(']', nota.index);
+    if (fim < 0) break;
+    limpo += texto.slice(ate, nota.index).trimEnd();
+    ate = fim + 1;
+  }
+  return ate ? (limpo + texto.slice(ate)).trimEnd() : texto;
 }
 
 /** O resultado de *executar* em texto, para ir à janela: o texto tal como vem, ou o JSON do valor; {resultado,

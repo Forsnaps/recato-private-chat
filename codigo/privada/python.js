@@ -55,8 +55,9 @@ export function criarPython({ criarTrabalhador, aoPronto }) {
 
   return {
     chamar,
-    /** create_file: {fonte, nome, formato, mime, dados, saida} ou {erro} (JSON para o modelo). */
-    criar: (argumentos, id) => chamar('criar', argumentos, id),
+    /** create_file: {id, fonte, nome, formato, mime, dados, saida} ou {erro} (JSON para o modelo). *anteriores*
+     *  ({nome: id}): os ficheiros que a resposta já entregou; com o nome de um deles, refaz-se esse, com o id dele. */
+    criar: (argumentos, id, anteriores = {}) => chamar('criar', argumentos, id, anteriores),
     /** append_to_file sobre a *fonte* guardada do ficheiro *id*. */
     acrescentar: (fonte, argumentos, id) => chamar('acrescentar', fonte, argumentos, id),
     /** Os bytes de um ficheiro guardado, refeitos da fonte. */

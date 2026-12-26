@@ -13,8 +13,10 @@
 // A pesquisa (decisão do Pedro, 25/10/2026: «com confirmação»): é o modelo, na
 // caixa-forte, que pede uma pesquisa ou uma página; o ecrã mostra à pessoa a
 // frase (ou o endereço) e só com o «sim» dela a manda ao servidor do Recato,
-// que a faz com o código da pesquisa do chat e devolve o texto das páginas
-// (fs_chat_autonomo, rota /fs_chat/privada/pesquisa). A conversa nunca sai
+// que a faz com o código da pesquisa do chat e devolve os resultados ou o
+// texto da página (fs_chat_autonomo, rota /fs_chat/privada/pesquisa). O «sim»
+// a uma pesquisa vale também para abrir as páginas dela (22/12/2026, ver
+// confirmacaoDaConversa). A conversa nunca sai
 // cifrada para lá. As ferramentas e as regras são as do chat, copiadas do
 // servidor para pesquisa.json (scripts/pesquisa_do_chat.py; um teste do
 // servidor confere que são iguais).
@@ -27,6 +29,7 @@ import {
   anunciaMudanca, avisoDasAcoes, ordemDasAcoes, PEDE_MUDANCA, RONDAS_DA_REPARACAO_DAS_ACOES,
 } from './acoes.js';
 import { COM_OS_DOCUMENTOS, FERRAMENTA_PROCURAR, ficheiroEditado, MAX_TOKENS_DAS_FICHAS } from './anexos.js';
+import { chaveDoEndereco, enderecosDoResultado, enderecosDoTexto, siteDoEndereco } from './enderecos.js';
 import {
   aConfirmarOFicheiro, avisoDaEntrega, ENTREGAM, FAZEM_FICHEIROS, FERRAMENTAS_DE_FICHEIROS, ficheiroPedido,
   ordemDaEntrega, PODE_ANUNCIAR_FICHEIRO, RONDAS_DA_REPARACAO,
@@ -46,6 +49,9 @@ export const NIVEL_POR_OMISSAO = NIVEL_BAIXO;
 export const FERRAMENTAS = DADOS.ferramentas;
 export const REGRAS_DA_PESQUISA = DADOS.regras;
 export const REGRAS_DA_DATA = DADOS.regras_da_data;
+/** Em que língua se responde, a regra do chat, em {pt, en}: na de quem escreve. A do ecrã só decide quando não dá para
+ *  saber (24/12/2026: a que o ecrã tinha era mais curta, e a quem pedia um Word em inglês respondia-se em português). */
+export const REGRA_DE_LINGUA = DADOS.regra_de_lingua;
 /** O teto de saída da resposta, o do chat (_MAX_TOKENS_CHAT, que o
  *  ficheiros.json já traz para as fichas): sem ele, uma resposta que não
  *  acaba ia até ao limite do modelo. */
@@ -326,6 +332,28 @@ export async function comTentativas(fazer, { sinal = null, esperar = esperarComS
   }
 }
 
+// ── o passo vazio (24/12/2026; no Recato Code, desde 04/12/2026) ─────
+// O modelo acaba às vezes sem texto nem ferramentas: 1 em 330 respostas medidas, e a pessoa ficava com um balão vazio.
+// Não é o fim da resposta nem uma falha: o mesmo passo pede-se outra vez, sem aviso, com uma nota curta no fim do
+// pedido (só nesse). Sem máximo de vezes (regra do Pedro): o saldo e o «Parar» é que param.
+
+/** Se um passo do modelo (*lido*: {texto, chamadas}) veio vazio: sem texto nem ferramentas. */
+export const passoVazio = (lido) => !lido?.chamadas?.length && !String(lido?.texto || '').trim();
+
+/** As *mensagens* com a *nota* no fim da última (numa cópia dela), entre parênteses retos: o pedido que se repete
+ *  depois de um passo vazio. As da conversa ficam sem ela. */
+export const comNotaNoFim = (mensagens, nota) => {
+  const ultima = mensagens.at(-1);
+  if (typeof ultima?.content !== 'string') return [...mensagens, { role: 'user', content: `[${nota}]` }];
+  return [...mensagens.slice(0, -1), { ...ultima, content: `${ultima.content}\n\n[${nota}]` }];
+};
+
+/** A nota ao modelo, na língua do ecrã (a do Recato Code: passo_vazio, em vscode-recato/src/textos.js). */
+const NOTA_DO_PASSO_VAZIO = {
+  pt: 'A tua última resposta veio vazia: responde com texto ou chama uma ferramenta.',
+  en: 'Your last reply came back empty: reply with text or call a tool.',
+};
+
 /** O nível de pensamento de uma conversa; sem ele, o de omissão. */
 export const nivelDa = (conversa) => (NIVEIS.includes(conversa?.nivel)
   ? conversa.nivel : conversa?.nivelMaximo ? NIVEL_MAXIMO : NIVEL_POR_OMISSAO);
@@ -434,19 +462,150 @@ export async function lerFluxo(fluxo, aoEscrever) {
   };
 }
 
+/** Um *texto* do modelo sem os sinais que não se veem: o que sai é o que a pessoa lê (como o _INVISIVEIS_RE do
+ *  servidor). O «\u2800», do braille, desenha-se como um espaço. */
+export const semInvisiveis = (texto) => texto
+  .replace(/[\uFEFF\uFFF9-\uFFFB\u{1D159}]|(?!\s)[\p{Cc}\p{Default_Ignorable_Code_Point}]/gu, '').replace(/\u2800/g, ' ');
+
+/** O mesmo, numa linha ('' se não é um texto). */
+export const emLinha = (texto) => (typeof texto === 'string' ? semInvisiveis(texto).replace(/\s+/g, ' ').trim() : '');
+
+/** O *endereco* como um browser o escreve, ou null se não é http(s): um sinal que não se vê aparece («%E2%80%8B»). */
+export function comoSeEscreve(endereco) {
+  const texto = typeof endereco === 'string' ? endereco.trim() : '';
+  if (!/^https?:\/\/\S+$/i.test(texto)) return null;
+  try {
+    return new URL(texto).href;
+  } catch {
+    return null;
+  }
+}
+
 /** O que o ecrã mostra à pessoa antes de deixar sair um pedido do modelo:
- *  {tipo: 'pesquisa', frase, site} ou {tipo: 'pagina', endereco}; null se o
- *  pedido não é uma pesquisa válida (nesse caso não sai nada). */
+ *  {tipo: 'pesquisa', frase, site} ou {tipo: 'pagina', endereco} (com
+ *  *procurar*, se o modelo quer só as linhas da página com umas palavras);
+ *  null se o pedido não é uma pesquisa válida (nesse caso não sai nada). */
 export function pedidoDaPesquisa(nome, argumentos) {
   if (!NOMES.has(nome) || !argumentos || typeof argumentos !== 'object') return null;
   if (nome === 'fetch_page') {
-    const endereco = typeof argumentos.url === 'string' ? argumentos.url.trim() : '';
-    return /^https?:\/\/\S+$/i.test(endereco) ? { tipo: 'pagina', endereco } : null;
+    const endereco = comoSeEscreve(argumentos.url);
+    if (!endereco) return null;
+    const procurar = emLinha(argumentos.procurar);
+    return { tipo: 'pagina', endereco, ...(procurar ? { procurar } : {}) };
   }
-  const frase = typeof argumentos.query === 'string' ? argumentos.query.replace(/\s+/g, ' ').trim() : '';
+  const frase = emLinha(argumentos.query);
   if (!frase) return null;
-  const site = typeof argumentos.site === 'string' && argumentos.site.trim() ? argumentos.site.trim() : null;
-  return { tipo: 'pesquisa', frase, site };
+  return { tipo: 'pesquisa', frase, site: emLinha(argumentos.site) || null };
+}
+
+const TIPOS = { integer: 'number', number: 'number', boolean: 'boolean' };
+
+/** O *valor* que o modelo escreveu, no *tipo* que a ferramenta diz: um número ou um «true» entre aspas ("6000") são
+ *  os mesmos sem elas. */
+function noTipoDela(valor, tipo) {
+  if (typeof valor !== 'string') return valor;
+  if (tipo === 'integer' && /^\s*\d+\s*$/.test(valor)) return Number(valor);
+  if (tipo === 'boolean' && /^\s*(true|false)\s*$/i.test(valor)) return valor.trim().toLowerCase() === 'true';
+  return valor;
+}
+
+/** O que sai para o servidor de um *pedido* aceite (22/12/2026): os textos dele, letra por letra como a pessoa os viu
+ *  (pedidoDaPesquisa) ou como já os tinha aceitado (confirmacaoDaConversa), e, dos *argumentos* que o modelo
+ *  escreveu, os números e os «true» que a ferramenta *nome* tem. Um argumento inventado, ou um texto onde se
+ *  esperava um número, podia levar um pedaço da conversa sem a pessoa dar por isso. */
+function argumentosQueSaem(nome, argumentos, pedido) {
+  const { properties } = FERRAMENTAS.find((f) => f.function.name === nome).function.parameters;
+  const textos = pedido.tipo === 'pagina' ? { url: pedido.endereco, procurar: pedido.procurar }
+    : { query: pedido.frase, site: pedido.site };
+  return Object.fromEntries([
+    ...Object.entries(textos).filter(([, texto]) => texto),
+    ...Object.entries(argumentos)
+      .filter(([chave]) => Object.hasOwn(properties, chave))
+      .map(([chave, valor]) => [chave, noTipoDela(valor, properties[chave].type)])
+      .filter(([chave, valor]) => typeof valor === TIPOS[properties[chave].type]),
+  ]);
+}
+
+/** O *endereco* sem o que não faz dele outra página, como no chat (enderecos.py): o http ou https, o «www.», a porta
+ *  habitual, as maiúsculas do site e a «/» do fim. O resto conta letra a letra, e aqui também o «#…»: tudo o que
+ *  pudesse levar um pedaço da conversa pergunta. */
+const semOQueNaoMuda = (endereco) => (comoSeEscreve(endereco) || endereco)
+  .replace(/^https?:\/\/([^/?#]+)/i, (_tudo, site) => site.toLowerCase().replace(/^www\./, '').replace(/:(80|443)$/, ''))
+  .replace(/\/$/, '');
+
+/** Uma página nas aceites da conversa: o endereço e, se as há, as palavras a procurar nela (também saem da
+ *  caixa-forte: as que a pessoa ainda não viu perguntam). */
+const chaveDaPagina = ({ endereco, procurar }) => `${semOQueNaoMuda(endereco)}${procurar ? ` ${procurar}` : ''}`;
+
+const paginaAceite = (conversa, pagina) => (conversa.paginasAceites || []).find((p) => p.chave === chaveDaPagina(pagina));
+
+const aceitarPaginas = (conversa, paginas) => {
+  for (const pagina of paginas) {
+    if (paginaAceite(conversa, pagina)) continue;
+    conversa.paginasAceites = [...(conversa.paginasAceites || []), { chave: chaveDaPagina(pagina), endereco: pagina.endereco }];
+  }
+};
+
+/**
+ * As páginas que uma pesquisa encontrou ficam aceites na *conversa*: o «sim» da pessoa à pesquisa vale também para as
+ * ler (22/12/2026). Até aí era o servidor que abria sozinho as cinco primeiras; agora o modelo escolhe as de que
+ * precisa e pede-as uma a uma (fetch_page), e cada uma perguntava outra vez. É a regra do chat: um endereço que a
+ * conversa já conhece abre-se sem perguntar.
+ *
+ * De uma página lida, é o endereço em que ela acabou (o site pode levar a outro): é com esse que o modelo pede o
+ * resto dela. Chama-se antes de o pedido sair e devolve quem recebe o resultado (o texto que o servidor devolveu): o
+ * que saiu sem perguntar não fica aceite, nem com o «×» da etiqueta «Web sem perguntar» carregado a meio. Quem volta
+ * a querer ser perguntado não disse «sim» a essas páginas.
+ */
+export function aceitarOsResultados(conversa) {
+  if (conversa.pesquisaSemPerguntar) return () => {};
+  return (resultado) => {
+    let enderecos;
+    try {
+      const dados = JSON.parse(resultado);
+      enderecos = (dados.results || [dados]).map((r) => r.url).filter((url) => typeof url === 'string');
+    } catch {
+      return; // Falhou: não há páginas.
+    }
+    aceitarPaginas(conversa, enderecos.map((endereco) => ({ endereco })));
+  };
+}
+
+/** Quantas ligações de um site que a pessoa não escreveu se seguem em cada conversa sem perguntar: as do chat
+ *  (ESCOLHAS_POR_SITE). Cada uma diz ao site qual foi, e uma página com uma ligação por letra punha o modelo a
+ *  soletrar-lhe a conversa. */
+export const LIGACOES_POR_SITE = 10;
+
+/** Guarda na *conversa* os endereços que o *resultado* de uma pesquisa ou de uma página lhe deu a conhecer. */
+export function conhecerEnderecos(conversa, resultado) {
+  const { resultados, escritos } = enderecosDoResultado(resultado);
+  const juntar = (antes, novos) => [...new Set([...(antes || []), ...novos.map(chaveDoEndereco).filter(Boolean)])];
+  conversa.enderecosDasPesquisas = juntar(conversa.enderecosDasPesquisas, resultados);
+  conversa.enderecosDasPaginas = juntar(conversa.enderecosDasPaginas, escritos);
+}
+
+/** Se a página *endereco* se pode abrir sem perguntar numa conversa em que a pessoa disse para não voltar a perguntar:
+ *  ela escreveu o endereço (ou já o aceitou), uma pesquisa devolveu-o, ou é uma ligação de uma página lida ou de um
+ *  documento junto — até LIGACOES_POR_SITE em cada site que ela não escreveu nem aceitou. Os outros escreveu-os o
+ *  modelo. */
+function podeAbrirSemPerguntar(conversa, endereco) {
+  const chave = chaveDoEndereco(endereco);
+  // «#/precos» é outra página nos sites feitos em JavaScript, e a chave não o diz.
+  if (!chave || /^#[/!]/.test(new URL(endereco).hash)) return false;
+  const minhas = (conversa.mensagens || []).filter((m) => m.papel === 'eu');
+  const daPessoa = [...(conversa.paginasAceites || []).map((aceite) => aceite.endereco),
+    ...minhas.flatMap((m) => enderecosDoTexto(m.texto, { sites: true }))].map(chaveDoEndereco).filter(Boolean);
+  if (daPessoa.includes(chave) || (conversa.enderecosDasPesquisas || []).includes(chave)) return true;
+  if (!(conversa.enderecosDasPaginas || []).includes(chave)
+    && !minhas.some((m) => enderecosDoTexto(m.contextoDosAnexos).some((escrito) => chaveDoEndereco(escrito) === chave))) {
+    return false;
+  }
+  const seguidas = conversa.ligacoesSeguidas || [];
+  const doSite = (outra) => siteDoEndereco(outra) === siteDoEndereco(chave);
+  if (seguidas.includes(chave) || daPessoa.some(doSite)) return true;
+  if (seguidas.filter(doSite).length >= LIGACOES_POR_SITE) return false;
+  conversa.ligacoesSeguidas = [...seguidas, chave];
+  return true;
 }
 
 /**
@@ -457,22 +616,41 @@ export function pedidoDaPesquisa(nome, argumentos) {
  * não perguntam — *semPerguntar(pedido)* deixa à vista o que se pesquisou.
  * Numa conversa nova volta a perguntar; *aoMudar()* guarda a escolha.
  *
+ * Um endereço que só o modelo escreveu pergunta na mesma, com
+ * `escolhidoPeloModelo` no pedido (22/12/2026, segurança; podeAbrirSemPerguntar):
+ * o site recebe-o, e nele cabia o que está na conversa. As frases vão só ao
+ * motor de pesquisa.
+ *
  * Uma página já aceite nesta conversa (o mesmo endereço) não volta a
  * perguntar (05/12/2026, decisão do Pedro na página «Sem limites», D6 = A):
  * o modelo lê uma página longa aos bocados, pedindo-a outra vez com `desde`,
  * e antes a pessoa tinha de dizer «sim» a cada bocado. Fica a linha do que
- * se abriu, como nas pesquisas sem perguntar; não sai nada de novo.
+ * se abriu, como nas pesquisas sem perguntar; não sai nada de novo: o
+ * endereço que sai é o que a conversa já conhecia, e não o que o modelo
+ * escreveu agora (as diferenças entre os dois também diziam alguma coisa). As
+ * páginas dos resultados de uma pesquisa com o «sim» também já estão aceites
+ * (aceitarOsResultados). Palavras a procurar numa página aceite, que a pessoa
+ * ainda não viu, perguntam como um endereço novo.
  */
 export function confirmacaoDaConversa(conversa, { perguntar, semPerguntar, aoMudar }) {
-  const jaAceite = (pedido) => pedido.tipo === 'pagina' && (conversa.paginasAceites || []).includes(pedido.endereco);
   return async (pedido) => {
-    if (conversa.pesquisaSemPerguntar || jaAceite(pedido)) {
+    const semPergunta = Boolean(conversa.pesquisaSemPerguntar);
+    const aceite = pedido.tipo === 'pagina' && paginaAceite(conversa, pedido);
+    if (aceite) {
+      pedido.endereco = aceite.endereco;
+    } else if (semPergunta && pedido.tipo === 'pagina' && podeAbrirSemPerguntar(conversa, pedido.endereco)) {
+      // O «#…» que o modelo lhe pôs não sai: a página lê-o no browser.
+      pedido.endereco = pedido.endereco.split('#')[0];
+    } else if (semPergunta && pedido.tipo === 'pagina') {
+      pedido.escolhidoPeloModelo = true;
+    }
+    if (aceite || (semPergunta && !pedido.escolhidoPeloModelo)) {
       semPerguntar?.(pedido);
       return true;
     }
     const { sim, sempre } = await perguntar(pedido);
     if (sim && sempre) conversa.pesquisaSemPerguntar = true;
-    if (sim && pedido.tipo === 'pagina') conversa.paginasAceites = [...(conversa.paginasAceites || []), pedido.endereco];
+    if (sim && pedido.tipo === 'pagina') aceitarPaginas(conversa, [{ endereco: pedido.endereco }, pedido]);
     if (sim && (sempre || pedido.tipo === 'pagina')) aoMudar?.();
     return sim;
   };
@@ -491,7 +669,7 @@ async function resultadoDe(chamada, { confirmar, pesquisar }) {
   if (!pedido) return erro('pedido inválido: só há web_search(query) e fetch_page(url)');
   if (!(await confirmar(pedido))) return erro(PESQUISA_RECUSADA);
   try {
-    return await pesquisar(chamada.function.name, argumentos);
+    return await pesquisar(chamada.function.name, argumentosQueSaem(chamada.function.name, argumentos, pedido));
   } catch (e) {
     // Sem saldo, a resposta acaba aqui (o ecrã diz porquê).
     if (String(e?.status) === '402') throw e;
@@ -528,7 +706,8 @@ async function resultadoDe(chamada, { confirmar, pesquisar }) {
  *
  * Uma resposta que anuncia um ficheiro que não fez (ou sem o formato pedido) tem uma ronda de reparação, como no
  * chat (ficheiros.js); se nem assim, acaba com o texto que o anunciava e o aviso. O mesmo com uma mudança na app
- * que a pessoa pediu e que a resposta diz feita sem nenhuma ação a ter feito (acoes.js, 01/12/2026).
+ * que a pessoa pediu e que a resposta diz feita sem nenhuma ação a ter feito (acoes.js, 01/12/2026). Um passo vazio
+ * pede-se outra vez (passoVazio).
  */
 export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar, aoEscrever, aoGastar, ficheiros,
   aoFicheiro, anexos, lingua, aoEtapa, sinal = null, esperar, semRede, aoSemRede, pedidoDaPessoa = '',
@@ -555,7 +734,11 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
   // O texto que a pessoa já vê: com o «Parar», é com ele que a resposta acaba.
   let escrito = '';
   let aquecido = false;
+  // Se o passo anterior veio vazio: o mesmo pede-se outra vez, com a nota no fim (só nesse pedido).
+  let vazio = false;
   const aEscrever = (parcial) => {
+    // Só espaços ainda não são uma resposta: fica o que o ecrã estava a mostrar.
+    if (!parcial.trim()) return;
     escrito = parcial;
     aoEscrever?.(parcial);
     // Um anúncio de ficheiro confirma-se no Python do ecrã: arranca já, enquanto a resposta chega.
@@ -578,7 +761,8 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
     // precisar, e só as rondas de reparação acabam numa sem ferramentas.
     const ultima = reparacao ? ronda >= reparacao.ate
       : Boolean(reparacaoDasAcoes) && ronda >= reparacaoDasAcoes.ate;
-    const pedido = pedidoAoModelo(conversa, { nivel, ultima, comFicheiros: !!ficheiros,
+    const passo = vazio ? comNotaNoFim(conversa, NOTA_DO_PASSO_VAZIO[lingua === 'en' ? 'en' : 'pt']) : conversa;
+    const pedido = pedidoAoModelo(passo, { nivel, ultima, comFicheiros: !!ficheiros,
       comFichas: !!anexos?.comFichas, soFicheiros: !!reparacao, soAcoes: !!reparacaoDasAcoes,
       acoes: acoes?.ferramentas || [] });
     const { fluxo, texto, chamadas, usage } = await comTentativas(async () => {
@@ -597,6 +781,11 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
     // ronda guardada lida outra vez (quem volta ao ecrã) já pode ter o
     // consumo dito: não se diz duas vezes (espera.js).
     if (usage && !fluxo?.gastoContado) aoGastar?.(usage, fluxo?.pedidoDoCarteiro ?? null);
+    vazio = passoVazio({ texto, chamadas });
+    if (vazio) {
+      ronda -= 1;
+      continue;
+    }
     if (!chamadas.length || ultima) {
       if (reparacaoDasAcoes) {
         if (tentouMudar || !anunciaMudanca(texto)) return texto;
@@ -647,7 +836,8 @@ export async function responder({ mensagens, nivel, pedir, confirmar, pesquisar,
           argumentos = null;
         }
         conteudo = argumentos ? await ficheiroPedido(chamada.function.name, argumentos,
-          { ficheiros, feitos, lingua, etapa: aoEtapa, aoFicheiro: aoFeito }) : erro('argumentos inválidos: não são JSON');
+          { ficheiros, feitos, entregues: entregues.values(), lingua, etapa: aoEtapa, aoFicheiro: aoFeito })
+          : erro('argumentos inválidos: não são JSON');
       } else if (anexos && (COM_OS_DOCUMENTOS.has(chamada.function.name)
         || chamada.function.name === FERRAMENTA_PROCURAR.function.name)) {
         let argumentos;

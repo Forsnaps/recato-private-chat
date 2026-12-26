@@ -5,7 +5,7 @@
 // comparação ao fundo e mostra o resultado na faixa da página da conversa; se
 // não for a publicada, tapa a página com um aviso.
 import { ficheiroDe, PAGINA_PRIVADA, sha256 } from './conferencia.js';
-import { textos } from './textos.js';
+import { textoDoResultado, textos } from './textos.js';
 
 const api = globalThis.browser || globalThis.chrome;
 const t = textos(navigator.language);
@@ -48,13 +48,10 @@ async function estranhos() {
 
 function mostrar(resultado) {
   const faixa = document.getElementById('faixa');
-  const texto = resultado?.estado === 'conferida'
-    ? t.conferida(resultado.versao)
-    : t[resultado?.estado] || t.erro;
   if (faixa) {
     faixa.hidden = false;
     faixa.className = `faixa ${resultado?.estado === 'conferida' ? 'conferida' : 'por-conferir'}`;
-    faixa.replaceChildren(document.createTextNode(texto));
+    faixa.replaceChildren(document.createTextNode(textoDoResultado(t, resultado)));
   }
   if (resultado?.estado === 'diferente' && !document.getElementById('recato-aviso-vermelho')) {
     const aviso = document.createElement('div');

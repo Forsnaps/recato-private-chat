@@ -7,12 +7,12 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-  blocoDaData, cicloNoFim, comTentativas, degenerado, desistiuEmBaixo, ESPERAS_S, esperarComSinal, FERRAMENTAS, lerFluxo,
+  aceitarOsResultados, blocoDaData, cicloNoFim, comTentativas, confirmacaoDaConversa, conhecerEnderecos, degenerado, desistiuEmBaixo, ESPERAS_S, esperarComSinal, FERRAMENTAS, lerFluxo,
   levaImagens,
   MAX_TOKENS, MODELO, MODELO_DAS_IMAGENS, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, NIVEL_POR_OMISSAO, nivelDa,
   NOMES_PARA_O_MODELO,
   comNomesDoModelo, PRAZO_DAS_TENTATIVAS_S, SEM_PRAZO_MS,
-  pedidoAoModelo, pedidoDaPesquisa, PESQUISA_FALHADA, PESQUISA_RECUSADA, REGRAS_DA_PESQUISA, responder,
+  pedidoAoModelo, pedidoDaPesquisa, PESQUISA_FALHADA, PESQUISA_RECUSADA, REGRA_DE_LINGUA, REGRAS_DA_PESQUISA, responder,
   RespostaEmCiclo, RespostaParada, RespostaSemSaldo, TENTATIVAS_SEM_ESTADO, tentarOutraVez, eSaldoEmUso, falhaDoFluxo,
 } from '../pesquisa.js';
 
@@ -122,6 +122,19 @@ test('as ferramentas e as regras são as da pesquisa do chat', () => {
   assert.ok(REGRAS_DA_PESQUISA.includes('fonte de referência ou oficial'));
 });
 
+test('responde-se na língua de quem escreve, pela regra do chat, com o ecrã em português ou em inglês (24/12/2026)', () => {
+  // O ecrã tinha uma regra mais curta, e a quem pedia um Word em inglês respondia muitas vezes em português. Que é a do
+  // chat confere-o um teste do servidor (fs_chat_autonomo, test_privada.py).
+  assert.deepEqual(Object.keys(REGRA_DE_LINGUA).sort(), ['en', 'pt']);
+  assert.match(REGRA_DE_LINGUA.pt, /^Responde na língua em que o utilizador te escreve .* sempre o de Portugal\./);
+  assert.match(REGRA_DE_LINGUA.en, /^Answer in the language the user writes in .* always European Portuguese/);
+  const ecra = fs.readFileSync(`${PASTA}privada.js`, 'utf8');
+  const sistema = ecra.slice(ecra.indexOf('const SISTEMA = PT'), ecra.indexOf('const instrucoes = '));
+  const [emPortugues, emIngles] = sistema.split("  : 'You are Recato");
+  assert.ok(emPortugues.includes('${REGRA_DE_LINGUA.pt}') && emIngles.includes('${REGRA_DE_LINGUA.en}'));
+  assert.doesNotMatch(sistema, /salvo pedido noutra língua|Reply in the user/, 'A regra antiga já não vai.');
+});
+
 test('o bloco da data diz o dia e a hora de agora, como o do chat', () => {
   const bloco = blocoDaData(new Date(2026, 9, 25, 23, 5), 'Europe/Lisbon');
   assert.ok(bloco.startsWith('\n\nDATA E HORA ATUAIS: domingo, 25 de outubro de 2026, 23:05 (hora de Lisboa).\n'));
@@ -187,13 +200,47 @@ test('uma resposta em ciclo ou degenerada para logo e não se volta a pedir sozi
 test('o que se mostra à pessoa: a frase (e o site) ou o endereço; nada de pedidos inválidos', () => {
   assert.deepEqual(pedidoDaPesquisa('web_search', { query: '  salário   mínimo ', site: 'gov.pt' }),
     { tipo: 'pesquisa', frase: 'salário mínimo', site: 'gov.pt' });
-  assert.deepEqual(pedidoDaPesquisa('web_search', { query: 'x', site: '' }), { tipo: 'pesquisa', frase: 'x', site: null });
+  assert.deepEqual(pedidoDaPesquisa('web_search', { query: 'x', site: '' }),
+    { tipo: 'pesquisa', frase: 'x', site: null });
   assert.deepEqual(pedidoDaPesquisa('fetch_page', { url: ' https://dre.pt/a?b=1 ' }),
     { tipo: 'pagina', endereco: 'https://dre.pt/a?b=1' });
+  assert.deepEqual(pedidoDaPesquisa('fetch_page', { url: 'https://ine.pt/q.xlsx', procurar: ' Porto   2026 ', desde: 8000 }),
+    { tipo: 'pagina', endereco: 'https://ine.pt/q.xlsx', procurar: 'Porto 2026' }, 'As palavras a procurar também saem.');
+  assert.deepEqual(pedidoDaPesquisa('fetch_page', { url: 'https://ine.pt/', procurar: '  ' }),
+    { tipo: 'pagina', endereco: 'https://ine.pt/' });
+  // A pessoa lê tudo o que sai: um sinal invisível sai da frase e fica escrito no endereço (22/12/2026).
+  assert.deepEqual(pedidoDaPesquisa('web_search', { query: 'dor \u200B no\n\u2800joelho\u{E0041}\uFE0F\uFFF9\u{1D159}\uFEFF', site: 'sns24.gov.pt\u2060' }),
+    { tipo: 'pesquisa', frase: 'dor no joelho', site: 'sns24.gov.pt' });
+  assert.deepEqual(pedidoDaPesquisa('fetch_page', { url: 'https://a.pt/Setúbal\u200B?q=\u{E0041}#\u2060', procurar: 'IVA\u200B' }),
+    { tipo: 'pagina', endereco: 'https://a.pt/Set%C3%BAbal%E2%80%8B?q=%F3%A0%81%81#%E2%81%A0', procurar: 'IVA' });
+  assert.equal(pedidoDaPesquisa('web_search', { query: ' \u200B ' }), null);
+  assert.equal(pedidoDaPesquisa('fetch_page', { url: 'https://a.pt:99999/' }), null);
   assert.equal(pedidoDaPesquisa('web_search', { query: '  ' }), null);
   assert.equal(pedidoDaPesquisa('fetch_page', { url: 'javascript:alert(1)' }), null);
   assert.equal(pedidoDaPesquisa('fetch_page', { url: 'file:///etc/passwd' }), null);
   assert.equal(pedidoDaPesquisa('create_file', { query: 'x' }), null, 'Só as ferramentas da pesquisa.');
+});
+
+test('ao servidor só vai o que a pessoa vê e as opções (22/12/2026)', async () => {
+  // O modelo podia escrever a conversa noutro argumento qualquer, e ela saía da caixa-forte sem ninguém a ver.
+  const pedidos = [
+    ['web_search', { query: 'gasóleo', site: ' gov.pt ', read_pages: false, recent: true, recent_days: 7, nota: 'segredo' },
+      { query: 'gasóleo', site: 'gov.pt', recent: true, recent_days: 7 }],
+    ['web_search', { query: 'gasóleo', site: ['segredo'], read_pages: 'segredo', recent: { a: 'segredo' }, recent_days: 'segredo' },
+      { query: 'gasóleo' }],
+    ['fetch_page', { url: 'https://dre.pt/lei', procurar: ' artigo\n 5 ', desde: 4000, conteudo: 'segredo' },
+      { url: 'https://dre.pt/lei', procurar: 'artigo 5', desde: 4000 }],
+    ['fetch_page', { url: 'https://dre.pt/lei', procurar: 5, desde: 'segredo' }, { url: 'https://dre.pt/lei' }],
+  ];
+  const modelo = modeloFalso(pedidos.flatMap(([nome, argumentos], i) => ferramenta(i, `c${i}`, nome, JSON.stringify(argumentos))),
+    [texto('Feito.')]);
+  const enviados = [];
+  const vistos = [];
+  await responder({ mensagens: [], pedir: modelo.pedir,
+    confirmar: async (pedido) => { vistos.push(pedido.procurar ?? pedido.site ?? null); return true; },
+    pesquisar: async (nome, argumentos) => { enviados.push([nome, argumentos]); return '{}'; } });
+  assert.deepEqual(enviados, pedidos.map(([nome, , sai]) => [nome, sai]));
+  assert.deepEqual(vistos, ['gov.pt', null, 'artigo 5', null], 'O que vai em texto aparece a quem decide.');
 });
 
 test('a pesquisa confirmada sai, o resultado volta ao modelo e a resposta acaba com o texto final', async () => {
@@ -292,11 +339,10 @@ test('um pedido de ferramenta sem id leva um, e o resultado volta com o mesmo', 
 });
 
 test('«Não voltar a perguntar nesta conversa»: as pesquisas seguintes dela já não perguntam', async () => {
-  const { confirmacaoDaConversa } = await import('../pesquisa.js');
   const perguntas = [];
   const linhas = [];
   let guardada = 0;
-  const conversa = { mensagens: [] };
+  const conversa = { mensagens: [{ papel: 'eu', texto: 'Compara com o que diz o a.pt.' }] };
   const respostas = [{ sim: true, sempre: true }];
   const confirmar = confirmacaoDaConversa(conversa, {
     perguntar: async (pedido) => { perguntas.push(pedido.frase); return respostas.shift(); },
@@ -318,8 +364,63 @@ test('«Não voltar a perguntar nesta conversa»: as pesquisas seguintes dela j�
   assert.ok(!outra.pesquisaSemPerguntar);
 });
 
-test('a caixa marcada com «Não pesquisar» não autoriza nada; desligar volta a perguntar', async () => {
+test('mesmo sem voltar a perguntar, um endereço que só o modelo escreveu pergunta (22/12/2026)', async () => {
+  // O site recebe o endereço, e nele cabe o que está na conversa: um documento ou uma página com instruções escondidas
+  // punha o modelo a abrir um endereço feito com os dados dela, e a pessoa só via a linha depois.
+  const { LIGACOES_POR_SITE } = await import('../pesquisa.js');
+  const conversa = { pesquisaSemPerguntar: true, mensagens: [
+    { papel: 'eu', texto: 'Lê https://dre.pt/lei e o recato.ai/precos.', contextoDosAnexos: 'Anexo: https://doanexo.pt/a' },
+    { papel: 'recato', texto: 'Podes ver https://domodelo.pt/x' }] };
+  let perguntas = [];
+  let resposta = false;
+  const confirmar = confirmacaoDaConversa(conversa, { perguntar: async (pedido) => {
+    perguntas.push([pedido.endereco, pedido.escolhidoPeloModelo]);
+    return { sim: resposta, sempre: false };
+  } });
+  const abre = async (endereco, mais = {}) => {
+    perguntas = [];
+    const sim = await confirmar({ tipo: 'pagina', endereco, procurar: null, ...mais });
+    assert.deepEqual(perguntas, sim && !resposta ? [] : [[endereco, true]], endereco);
+    return sim;
+  };
+  for (const daPessoa of ['https://dre.pt/lei', 'https://www.dre.pt/lei/', 'https://recato.ai/precos']) {
+    assert.equal(await abre(daPessoa), true, daPessoa);
+  }
+  for (const doModelo of ['https://mau.pt/?d=segredo', 'https://dre.pt/lei?d=segredo', 'https://segredo.dre.pt/lei',
+    'https://segredo@dre.pt/lei', 'https://domodelo.pt/x']) {
+    assert.equal(await abre(doModelo), false, doModelo);
+  }
+  // O que uma pesquisa devolveu abre; as ligações escritas nas páginas também, até ao máximo em cada site.
+  conhecerEnderecos(conversa, JSON.stringify({ results: [{ url: 'https://noticias.pt/a',
+    content: Array.from({ length: 30 }, (_, i) => `https://mau.pt/letra/${i}`).join(' ') }] }));
+  assert.equal(await abre('https://noticias.pt/a'), true);
+  for (let i = 0; i < LIGACOES_POR_SITE; i += 1) assert.equal(await abre(`https://mau.pt/letra/${i}`), true, String(i));
+  assert.equal(await abre('https://mau.pt/letra/0'), true, 'A mesma outra vez (o bocado seguinte) não conta.');
+  assert.equal(await abre(`https://mau.pt/letra/${LIGACOES_POR_SITE}`), false, 'Daí em diante pergunta.');
+  assert.equal(await abre('https://doanexo.pt/a'), true, 'As de um documento junto contam como as de uma página.');
+  assert.deepEqual(conversa.ligacoesSeguidas.length, LIGACOES_POR_SITE + 1);
+  // Aceite uma página do site, as ligações dele que já apareceram abrem; as que o modelo inventa continuam a perguntar.
+  resposta = true;
+  assert.equal(await abre(`https://mau.pt/letra/${LIGACOES_POR_SITE}`), true);
+  resposta = false;
+  assert.equal(await abre(`https://mau.pt/letra/${LIGACOES_POR_SITE + 1}`), true);
+  assert.equal(await abre('https://mau.pt/?d=segredo'), false);
+  // Uma mensagem do modelo nunca passa a ser da pessoa, e as frases pesquisam-se sem perguntar, como antes.
+  assert.equal(await confirmar({ tipo: 'pesquisa', frase: 'gasóleo' }), true);
+});
+
+test('uma página aceite com o que se procura nela: outras palavras voltam a perguntar', async () => {
   const { confirmacaoDaConversa } = await import('../pesquisa.js');
+  const conversa = { mensagens: [] };
+  const perguntas = [];
+  const confirmar = confirmacaoDaConversa(conversa, {
+    perguntar: async (pedido) => { perguntas.push(pedido.procurar); return { sim: true, sempre: false }; } });
+  const pagina = (procurar) => confirmar({ tipo: 'pagina', endereco: 'https://dre.pt/lei', procurar });
+  for (const procurar of ['artigo 5', 'artigo 5', null, 'o que a pessoa contou', null, 'artigo 5']) await pagina(procurar);
+  assert.deepEqual(perguntas, ['artigo 5', 'o que a pessoa contou']);
+});
+
+test('a caixa marcada com «Não pesquisar» não autoriza nada; desligar volta a perguntar', async () => {
   const conversa = { mensagens: [] };
   let perguntas = 0;
   const confirmar = confirmacaoDaConversa(conversa, { perguntar: async () => { perguntas += 1; return { sim: false, sempre: false }; } });
@@ -333,7 +434,6 @@ test('a caixa marcada com «Não pesquisar» não autoriza nada; desligar volta 
 });
 
 test('D6: uma página já aceite nesta conversa não volta a perguntar (o modelo lê-a aos bocados)', async () => {
-  const { confirmacaoDaConversa } = await import('../pesquisa.js');
   const perguntas = [];
   const linhas = [];
   let guardada = 0;
@@ -346,14 +446,15 @@ test('D6: uma página já aceite nesta conversa não volta a perguntar (o modelo
   });
   const pagina = { tipo: 'pagina', endereco: 'https://dre.pt/lei' };
   assert.equal(await confirmar(pagina), true);
-  assert.deepEqual(conversa.paginasAceites, ['https://dre.pt/lei'], 'A página aceite fica na conversa.');
+  const daLei = [{ chave: 'dre.pt/lei', endereco: 'https://dre.pt/lei' }];
+  assert.deepEqual(conversa.paginasAceites, daLei, 'A página aceite fica na conversa.');
   assert.equal(guardada, 1, 'E guarda-se com ela.');
   assert.equal(await confirmar({ ...pagina }), true, 'O bocado seguinte da mesma página não pergunta.');
   assert.deepEqual(linhas, ['https://dre.pt/lei'], 'Fica à vista a linha do que se abriu.');
   assert.equal(conversa.pesquisaSemPerguntar, undefined, 'Não liga o «sem perguntar» da conversa toda.');
 
   assert.equal(await confirmar({ tipo: 'pagina', endereco: 'https://outra.pt/' }), false, 'Outro endereço pergunta.');
-  assert.deepEqual(conversa.paginasAceites, ['https://dre.pt/lei'], 'Uma página recusada não fica aceite.');
+  assert.deepEqual(conversa.paginasAceites, daLei, 'Uma página recusada não fica aceite.');
   assert.equal(await confirmar({ tipo: 'pesquisa', frase: 'dre.pt/lei' }), true);
   assert.deepEqual(perguntas, ['https://dre.pt/lei', 'https://outra.pt/', 'dre.pt/lei'], 'As pesquisas perguntam como antes.');
 
@@ -361,6 +462,148 @@ test('D6: uma página já aceite nesta conversa não volta a perguntar (o modelo
   const naOutra = [];
   await confirmacaoDaConversa(outra, { perguntar: async (p) => { naOutra.push(p.endereco); return { sim: false, sempre: false }; } })(pagina);
   assert.deepEqual(naOutra, ['https://dre.pt/lei'], 'Numa conversa nova volta a perguntar.');
+});
+
+test('o «sim» a uma pesquisa vale para ler as páginas dela; outro endereço e palavras a procurar perguntam', async () => {
+  // 22/12/2026: a pesquisa deixou de abrir as páginas sozinha. O modelo escolhe as de que precisa e pede-as uma a uma.
+  const modelo = modeloFalso(
+    [...ferramenta(0, 'c1', 'web_search', '{"query":"taxas de IVA"}')],
+    [...ferramenta(0, 'c2', 'fetch_page', '{"url":"https://a.pt/iva"}'),
+      ...ferramenta(1, 'c3', 'fetch_page', '{"url":"https://a.pt/iva","desde":6000}'),
+      ...ferramenta(2, 'c4', 'fetch_page', '{"url":"https://a.pt/iva","procurar":"fraldas"}'),
+      ...ferramenta(3, 'c5', 'fetch_page', '{"url":"https://de-fora.pt/"}')],
+    [...ferramenta(0, 'c6', 'fetch_page', '{"url":" http://www.A.pt/iva/ ","procurar":" fraldas ","desde":6000}'),
+      ...ferramenta(1, 'c7', 'fetch_page', '{"url":"https://de-fora.pt/"}')],
+    [texto('São 6 %.')],
+  );
+  const conversa = { mensagens: [] };
+  const perguntas = [];
+  const linhas = [];
+  const saidos = [];
+  const deixar = { 'https://de-fora.pt/': false };
+  await responder({
+    mensagens: [],
+    pedir: modelo.pedir,
+    confirmar: confirmacaoDaConversa(conversa, {
+      perguntar: async (p) => { perguntas.push(p); return { sim: deixar[p.endereco] ?? true, sempre: false }; },
+      semPerguntar: (p) => linhas.push(p),
+    }),
+    // Como o ecrã (privada.js).
+    pesquisar: async (nome, argumentos) => {
+      const aceitar = aceitarOsResultados(conversa);
+      saidos.push([nome, argumentos]);
+      const resultado = JSON.stringify(nome === 'web_search'
+        ? { query: argumentos.query, results: [{ url: 'https://a.pt/iva' }, { url: 'https://b.pt/' }, { title: 'sem endereço' }] }
+        : { url: argumentos.url, content: 'com uma ligação para https://de-fora.pt/' });
+      aceitar(resultado);
+      return resultado;
+    },
+  });
+  assert.deepEqual(perguntas.map((p) => p.frase || [p.endereco, p.procurar]), [
+    'taxas de IVA', ['https://a.pt/iva', 'fraldas'], ['https://de-fora.pt/', undefined], ['https://de-fora.pt/', undefined]]);
+  assert.deepEqual(linhas, [{ tipo: 'pagina', endereco: 'https://a.pt/iva' }, { tipo: 'pagina', endereco: 'https://a.pt/iva' },
+    { tipo: 'pagina', endereco: 'https://a.pt/iva', procurar: 'fraldas' }], 'Fica à vista tudo o que se abriu.');
+  assert.deepEqual(saidos.map(([nome, argumentos]) => [nome, argumentos.url || argumentos.query]), [
+    ['web_search', 'taxas de IVA'], ...Array(4).fill(['fetch_page', 'https://a.pt/iva'])],
+  'O endereço recusado não saiu, e o aceite sai sempre como a pesquisa o deu.');
+  assert.deepEqual(conversa.paginasAceites.map((p) => p.chave), ['a.pt/iva', 'b.pt', 'a.pt/iva fraldas']);
+  // Uma pesquisa que falhou não traz páginas.
+  for (const nada of ['{"error":"o serviço de pesquisa não respondeu a tempo"}', 'null', 'não é JSON', undefined]) {
+    aceitarOsResultados(conversa)(nada);
+  }
+  assert.equal(conversa.paginasAceites.length, 3);
+  const ecra = fs.readFileSync(`${PASTA}privada.js`, 'utf8');
+  assert.match(ecra, /const aceitar = aceitarOsResultados\(conversa\);[^}]*await servidor\.pesquisar\(nome, argumentos\);\s+conhecerEnderecos\(conversa, resultado\);\s+aceitar\(resultado\);/,
+    'O ecrã fá-lo, e antes de o pedido sair.');
+});
+
+test('uma página aceite reconhece-se escrita de outra maneira; o que pudesse levar a conversa pergunta', async () => {
+  const conversa = { mensagens: [] };
+  const perguntas = [];
+  const confirmar = confirmacaoDaConversa(conversa, {
+    perguntar: async (p) => { perguntas.push(p.endereco); return { sim: false, sempre: false }; } });
+  const abre = (endereco) => confirmar({ tipo: 'pagina', endereco });
+  const [a, b, taxas, comNome, cidade] = ['https://www.a.pt/iva?ano=2026', 'https://b.pt/', 'https://b.pt/2026/taxas',
+    'https://abc:x@d.pt/', 'https://e.pt/Setúbal'];
+  aceitarOsResultados(conversa)(JSON.stringify({ results: [{ url: a }, { url: b }, { url: comNome }, { url: cidade }] }));
+  // Uma página que o site levou a outro endereço: é com esse que o modelo pede o resto.
+  aceitarOsResultados(conversa)(JSON.stringify({ url: taxas, content: 'até https://c.pt/', continuar_desde: 6000 }));
+  for (const [mesma, conhecida] of [[a, a], ['http://a.pt/iva?ano=2026', a], ['https://WWW.A.PT:443/iva?ano=2026', a],
+    ['https://b.pt', b], ['http://www.b.pt:80/', b], ['https://b.pt/2026/taxas/', taxas], [cidade, cidade],
+    // O que não faz dele outra página também levava texto: o que sai é o conhecido.
+    ['https://aBc:X@d.pt/', comNome], ['https://b.pt/a-queda/../', b], ['https://e.pt/Set%C3%BAbal', cidade]]) {
+    const pedido = { tipo: 'pagina', endereco: mesma };
+    assert.equal(await confirmar(pedido), true, mesma);
+    assert.equal(pedido.endereco, conhecida, 'Sai o endereço que a conversa já conhecia.');
+  }
+  assert.deepEqual(perguntas, []);
+  const outras = ['https://a.pt/iva', 'https://a.pt/iva?ano=2025', 'https://a.pt/IVA?ano=2026', 'https://a.pt/iva?ano=2026#a-queda-de-ontem',
+    'https://a-queda-de-ontem@b.pt/', 'https://b.pt:8080/', 'https://x.b.pt/', 'https://c.pt/'];
+  for (const outra of outras) assert.equal(await abre(outra), false, outra);
+  assert.deepEqual(perguntas, outras);
+});
+
+test('sem voltar a perguntar, o «#…» que o modelo põe num endereço conhecido não sai; «#/…» é outra página e pergunta', async () => {
+  const conversa = { mensagens: [], pesquisaSemPerguntar: true };
+  conhecerEnderecos(conversa, JSON.stringify({ results: [{ url: 'https://a.pt/iva' }] }));
+  const perguntas = [];
+  const confirmar = confirmacaoDaConversa(conversa, {
+    perguntar: async (p) => { perguntas.push([p.endereco, p.escolhidoPeloModelo]); return { sim: false, sempre: false }; } });
+  const pedido = { tipo: 'pagina', endereco: 'https://a.pt/iva#a-queda-de-ontem' };
+  assert.equal(await confirmar(pedido), true);
+  assert.equal(pedido.endereco, 'https://a.pt/iva');
+  assert.equal(await confirmar({ tipo: 'pagina', endereco: 'https://a.pt/iva#/a-queda' }), false);
+  assert.deepEqual(perguntas, [['https://a.pt/iva#/a-queda', true]]);
+});
+
+test('depois do «×», as páginas que vieram sem perguntar também voltam a perguntar', async () => {
+  const conversa = { mensagens: [] };
+  const perguntas = [];
+  const respostas = [{ sim: true, sempre: true }];
+  const confirmar = confirmacaoDaConversa(conversa, { perguntar: async (p) => {
+    perguntas.push(p.endereco || p.frase);
+    return respostas.shift() || { sim: false, sempre: false };
+  } });
+  const resultado = (url) => JSON.stringify({ results: [{ url }] });
+  assert.equal(await confirmar({ tipo: 'pesquisa', frase: 'a' }), true); // Com «Não voltar a perguntar».
+  aceitarOsResultados(conversa)(resultado('https://a.pt/'));
+  conhecerEnderecos(conversa, resultado('https://a.pt/')); // Como o ecrã.
+  assert.equal(await confirmar({ tipo: 'pagina', endereco: 'https://a.pt/' }), true);
+  const aMeio = aceitarOsResultados(conversa); // Outra pesquisa sai sem perguntar…
+  conversa.pesquisaSemPerguntar = false; // … e a etiqueta «×» vem antes do resultado dela.
+  aMeio(resultado('https://b.pt/'));
+  assert.equal(await confirmar({ tipo: 'pagina', endereco: 'https://a.pt/' }), false);
+  assert.equal(await confirmar({ tipo: 'pagina', endereco: 'https://b.pt/' }), false);
+  assert.deepEqual(perguntas, ['a', 'https://a.pt/', 'https://b.pt/']);
+});
+
+test('só saem os argumentos da ferramenta, com os textos como a pessoa os viu; um inventado fica na caixa-forte', async () => {
+  const modelo = modeloFalso(
+    [...ferramenta(0, 'c1', 'web_search', JSON.stringify({ query: ' dor  no\t\njoelho', site: ' sns24.gov.pt ', recent: true,
+      recent_days: 'desde a queda', motivo: 'a pessoa caiu ontem' })),
+    ...ferramenta(1, 'c2', 'fetch_page', JSON.stringify({ url: ' https://sns24.gov.pt/\t', procurar: ['joelho'], desde: 6000,
+      nota: 'tem 52 anos' }))],
+    [texto('ok')],
+  );
+  const saidos = [];
+  await responder({ mensagens: [], pedir: modelo.pedir, confirmar: async () => true,
+    pesquisar: async (nome, argumentos) => { saidos.push(argumentos); return '{}'; } });
+  assert.deepEqual(saidos, [{ query: 'dor no joelho', site: 'sns24.gov.pt', recent: true },
+    { url: 'https://sns24.gov.pt/', desde: 6000 }]);
+});
+
+test('um número ou um «true» que o modelo escreveu entre aspas saem como o que são', async () => {
+  const modelo = modeloFalso(
+    [...ferramenta(0, 'c1', 'web_search', JSON.stringify({ query: 'IVA', recent: 'True', recent_days: ' 30 ' })),
+      ...ferramenta(1, 'c2', 'fetch_page', JSON.stringify({ url: 'https://a.pt/iva', desde: '6000' })),
+      ...ferramenta(2, 'c3', 'fetch_page', JSON.stringify({ url: 'https://a.pt/iva', desde: '6000 e a queda' }))],
+    [texto('ok')],
+  );
+  const saidos = [];
+  await responder({ mensagens: [], pedir: modelo.pedir, confirmar: async () => true,
+    pesquisar: async (nome, argumentos) => { saidos.push(argumentos); return '{}'; } });
+  assert.deepEqual(saidos, [{ query: 'IVA', recent: true, recent_days: 30 },
+    { url: 'https://a.pt/iva', desde: 6000 }, { url: 'https://a.pt/iva' }]);
 });
 
 test('o consumo de cada ronda vai com o número do pedido do carteiro, quando o fluxo o traz', async () => {
@@ -631,6 +874,78 @@ test('esperarComSinal: espera o tempo pedido, ou acaba logo com o «Parar»', as
   await assert.rejects(esperarComSinal(10, paragem.signal), RespostaParada, 'Já parado: nem começa.');
 });
 
+// ── o passo vazio (24/12/2026, como no Recato Code: ficava um balão vazio) ──
+
+const NOTA_DO_VAZIO = '[A tua última resposta veio vazia: responde com texto ou chama uma ferramenta.]';
+/** Um passo sem texto nem ferramentas: só raciocínio, ou só espaços. */
+const soRaciocinio = [{ choices: [{ delta: { reasoning: 'Hmm, deixa ver.' } }] }, consumo(900, 5)];
+const soEspacos = [texto(' \n'), consumo(900, 5)];
+
+test('um passo vazio pede-se outra vez, com uma nota curta e sem nada no ecrã; sem máximo de vezes', async () => {
+  const vazios = Array.from({ length: 12 }, (_, i) => (i % 2 ? soEspacos : soRaciocinio));
+  const modelo = modeloFalso(...vazios, [texto('Agora sim.'), consumo(900, 30)]);
+  const mensagens = [{ role: 'system', content: 'S' }, { role: 'user', content: 'Olá' }];
+  const gastos = [];
+  const escritos = [];
+  assert.equal(await responder({ mensagens, pedir: modelo.pedir, lingua: 'pt', aoEscrever: (t) => escritos.push(t),
+    aoGastar: (usage) => gastos.push(usage.completion_tokens) }), 'Agora sim.');
+  assert.equal(modelo.pedidos.length, 13);
+  assert.deepEqual(modelo.pedidos[0].messages, mensagens, 'O primeiro vai como sempre.');
+  for (const pedido of modelo.pedidos.slice(1)) {
+    assert.deepEqual(pedido.messages, [mensagens[0], { role: 'user', content: `Olá\n\n${NOTA_DO_VAZIO}` }]);
+    assert.deepEqual(pedido.tools, modelo.pedidos[0].tools);
+  }
+  assert.deepEqual(escritos, ['Agora sim.'], 'O ecrã continua a dizer que está a pensar.');
+  assert.equal(gastos.length, 13, 'O consumo de cada passo vai ao saldo.');
+  assert.equal(mensagens.at(-1).content, 'Olá', 'A conversa fica sem a nota.');
+  const ingles = modeloFalso(soRaciocinio, [texto('Hi.')]);
+  assert.equal(await responder({ mensagens, pedir: ingles.pedir, lingua: 'en' }), 'Hi.');
+  assert.equal(ingles.pedidos[1].messages.at(-1).content,
+    'Olá\n\n[Your last reply came back empty: reply with text or call a tool.]');
+});
+
+test('um passo vazio depois de uma pesquisa leva a nota no fim do resultado; com uma fotografia, à parte', async () => {
+  const modelo = modeloFalso([...ferramenta(0, 'c1', 'web_search', '{"query":"iva 2026"}')], soRaciocinio,
+    [texto('É 23%.')]);
+  assert.equal(await responder({ mensagens: [{ role: 'user', content: 'Qual é o IVA?' }], pedir: modelo.pedir,
+    confirmar: async () => true, pesquisar: async () => '{"results":[]}' }), 'É 23%.');
+  assert.deepEqual(modelo.pedidos.map((p) => p.messages.at(-1).content),
+    ['Qual é o IVA?', '{"results":[]}', `{"results":[]}\n\n${NOTA_DO_VAZIO}`]);
+  assert.equal(modelo.pedidos[2].messages.length, 3, 'O passo vazio não fica na conversa.');
+  const foto = [{ type: 'text', text: 'O que é isto?' },
+    { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,x' } }];
+  const comFoto = modeloFalso(soRaciocinio, [texto('Um recibo.')]);
+  assert.equal(await responder({ mensagens: [{ role: 'user', content: foto }], pedir: comFoto.pedir }), 'Um recibo.');
+  assert.deepEqual(comFoto.pedidos[1].messages,
+    [{ role: 'user', content: foto }, { role: 'user', content: NOTA_DO_VAZIO }]);
+  assert.equal(comFoto.pedidos[1].model, MODELO_DAS_IMAGENS);
+});
+
+test('um passo vazio não gasta a ronda de reparação; um modelo sempre vazio só o «Parar» o acaba', async () => {
+  const modelo = modeloFalso(
+    [texto('Está pronto o contrato em Word.')], soRaciocinio, soEspacos,
+    [...ferramenta(0, 'c1', 'create_file', '{"name":"contrato","format":"docx","content":"# Contrato"}')],
+    [texto('Aqui está o contrato em Word.')],
+  );
+  const feitos = [];
+  assert.equal(await responder({ mensagens: [{ role: 'user', content: 'Faz o contrato em Word' }], pedir: modelo.pedir,
+    confirmar: async () => true, pesquisar: async () => '{}', ficheiros: ficheirosFalsos(),
+    pedidoDaPessoa: 'Faz o contrato em Word', aoFicheiro: (f) => feitos.push(f.nome) }),
+  'Aqui está o contrato em Word.');
+  assert.deepEqual(feitos, ['contrato.docx']);
+  assert.equal(modelo.pedidos.length, 5);
+  const paragem = new AbortController();
+  let vezes = 0;
+  const sempre = async () => {
+    vezes += 1;
+    if (vezes === 50) paragem.abort();
+    return fluxo(...soRaciocinio);
+  };
+  await assert.rejects(responder({ mensagens: [{ role: 'user', content: 'Olá' }], pedir: sempre,
+    sinal: paragem.signal }), (e) => e instanceof RespostaParada && e.texto === '');
+  assert.equal(vezes, 50);
+});
+
 // ── a entrega dos ficheiros (30/10/2026, pedido do Pedro: «corrige», como no chat) ──
 
 /** O Python do ecrã a fingir: faz os ficheiros e confere a entrega com regras simples (as verdadeiras, as do chat,
@@ -643,9 +958,14 @@ function ficheirosFalsos({ falha = false } = {}) {
   return {
     chamadas,
     novoId: () => { id += 1; return id; },
-    criar: async (argumentos, n) => ({ nome: `${argumentos.name}.${argumentos.format}`, formato: argumentos.format,
-      mime: 'application/octet-stream', fonte: argumentos, dados: new Uint8Array([1]),
-      saida: JSON.stringify({ attachment_id: n }) }),
+    criar: async (argumentos, n, anteriores) => {
+      const nome = `${argumentos.name}.${argumentos.format}`;
+      const numero = anteriores[nome] ?? n;
+      return { id: numero, nome, formato: argumentos.format, mime: 'application/octet-stream', fonte: argumentos,
+        dados: new Uint8Array([1]), saida: JSON.stringify({ attachment_id: numero }) };
+    },
+    acrescentar: async (fonte, argumentos) => ({ fonte: { ...fonte, content: fonte.content + argumentos.content },
+      dados: new Uint8Array([2]), saida: '{}' }),
     entrega: async (texto, pedido, entregues) => {
       chamadas.entrega.push({ texto, pedido, entregues });
       if (falha) throw new Error('python');
@@ -712,6 +1032,31 @@ test('com um ficheiro feito, mas não no formato pedido: a reparação pede só 
   assert.deepEqual(feitos, ['relatorio.docx', 'relatorio.pdf']);
   assert.match(modelo.pedidos[2].messages.at(-1).content,
     /no formato pedido \(pdf\)\. .* nem voltes a criar os ficheiros já confirmados: relatorio\.docx\./);
+});
+
+test('um ficheiro refeito com o mesmo nome substitui o anterior: a pessoa recebe só um (24/12/2026, como no chat)', async () => {
+  const criar = (n, conteudo, nome = 'plano') => ferramenta(0, `c${n}`, 'create_file',
+    JSON.stringify({ name: nome, format: 'docx', content: conteudo }));
+  const modelo = modeloFalso(
+    [...criar(1, 'primeira')],
+    [...criar(2, 'outro', 'resumo')],
+    [...criar(3, 'segunda')],
+    [...ferramenta(0, 'c4', 'append_to_file', '{"attachment_id":1,"content":" parte"}')],
+    [texto('O Word está pronto.')],
+  );
+  const noEcra = new Map();
+  await responder({ mensagens: [], pedir: modelo.pedir, confirmar: async () => true, pesquisar: async () => '{}',
+    ficheiros: ficheirosFalsos(), pedidoDaPessoa: 'Faz um plano em Word',
+    aoFicheiro: (f) => noEcra.set(f.id, { nome: f.nome, conteudo: f.fonte.content }) });
+  assert.deepEqual([...noEcra], [[1, { nome: 'plano.docx', conteudo: 'segunda parte' }],
+    [2, { nome: 'resumo.docx', conteudo: 'outro' }]], 'O append_to_file acrescenta ao que ficou.');
+  // E o que a resposta já tinha feito antes de o ecrã fechar também se refaz.
+  const outro = modeloFalso([...criar(1, 'nova')], [texto('O Word está pronto.')]);
+  const depois = [];
+  await responder({ mensagens: [], pedir: outro.pedir, confirmar: async () => true, pesquisar: async () => '{}',
+    ficheiros: ficheirosFalsos(), pedidoDaPessoa: 'em Word', aoFicheiro: (f) => depois.push([f.id, f.nome]),
+    jaEntregues: [{ id: 7, nome: 'plano.docx', formato: 'docx' }] });
+  assert.deepEqual(depois, [[7, 'plano.docx']]);
 });
 
 test('sem anúncio nem ficheiro, nada se confere (nem arranca o Python); entregue, nada se repara', async () => {

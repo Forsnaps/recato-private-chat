@@ -82,3 +82,24 @@ test('ligações que não são http(s), ou que tentam sair do atributo, ficam te
   assert.equal(formatar('[x](https://a.pt/"onmouseover="alert(1))'), '[x](https://a.pt/"onmouseover="alert(1))');
   assert.ok(!formatar('[<img src=x>](https://a.pt)').includes('<img'));
 });
+
+test('o texto da ligação começa no primeiro «[» depois do último «]»', () => {
+  const ligacao = (nome) => `<a href="https://a.pt" target="_blank" rel="noopener noreferrer">${nome}</a>`;
+  assert.equal(formatar('[1] ver [a [b](https://a.pt) e [c]'), `[1] ver ${ligacao('a [b')} e [c]`);
+  assert.equal(formatar('[](https://a.pt) a](https://a.pt)'), '[](https://a.pt) a](https://a.pt)');
+});
+
+test('as mudanças de linha do Windows e do Unicode contam como as outras', () => {
+  assert.equal(formatar('# Título\r\n|a|\r\n|--|\r\n|b|'), '<strong>Título</strong><div class="tabela"><table><thead>'
+    + '<tr><th>a</th></tr></thead><tbody><tr><td>b</td></tr></tbody></table></div>');
+  assert.equal(formatar('# a\u2028b'), '<strong>a</strong>\nb');
+});
+
+test('um texto comprido escolhido de propósito não prende o ecrã (23/12/2026)', () => {
+  for (const texto of ['['.repeat(100000), '[a]('.repeat(25000), '[a](https://a'.repeat(8000),
+    `# ${' '.repeat(100000)}a\u2028b`, `|a|\n|--${' '.repeat(100000)}x`, '|'.repeat(100000), '**a '.repeat(25000)]) {
+    const antes = performance.now();
+    formatar(texto);
+    assert.ok(performance.now() - antes < 2000, `${texto.slice(0, 12)}…: ${Math.round(performance.now() - antes)} ms`);
+  }
+});

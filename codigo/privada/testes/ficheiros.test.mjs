@@ -1,9 +1,9 @@
-// Testes da frase «A preparar …» dos ficheiros da conversa privada (privada/ficheiros.js).
+// Testes da frase «A preparar …» e da regra dos ficheiros da conversa privada (privada/ficheiros.js).
 // Corre com: npm test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { aPreparar } from '../ficheiros.js';
+import { aPreparar, REGRAS_DOS_FICHEIROS } from '../ficheiros.js';
 
 test('a frase do ficheiro que se prepara, na língua da conversa', () => {
   assert.equal(aPreparar('orçamento.xlsx', 'pt'), 'A preparar orçamento.xlsx…');
@@ -19,4 +19,16 @@ test('um nome com os padrões do replace ($&, $`, $\') sai tal e qual, sem troca
     assert.equal(aPreparar(nome, 'pt'), `A preparar ${nome}…`);
     assert.equal(aPreparar(nome, 'en'), `Preparing ${nome}…`);
   }
+});
+
+test('a regra dos ficheiros é a do chat, sem o que só há na janela dele (24/12/2026)', () => {
+  // Aqui não há pré-visualização nem «Editar»: tocar num ficheiro descarrega-o. O assistente mandava as pessoas ao botão
+  // «Descarregar Word (.docx)», que este ecrã não tem.
+  assert.doesNotMatch(REGRAS_DOS_FICHEIROS, /visualiza|Descarregar Word|Download Word|«Editar»|«Edit»/i);
+  assert.match(REGRAS_DOS_FICHEIROS, /\n- Ao tocar num ficheiro que entregaste, o utilizador descarrega-o logo, no\n {2}formato em que o fizeste\.\n- /);
+  // O resto da regra ficou, do princípio ao fim.
+  for (const ponto of ['aparecem POR BAIXO do', 'NUNCA faças contas', 'faz-se em partes', '"track_changes": true']) {
+    assert.ok(REGRAS_DOS_FICHEIROS.includes(ponto), ponto);
+  }
+  assert.ok(REGRAS_DOS_FICHEIROS.endsWith('\n'));
 });

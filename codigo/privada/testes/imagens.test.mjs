@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  bytesDe, bytesDescodificados, dimensoesReduzidas, reducoes, LADO_MAXIMO, paraOModelo, vaiTalComoEsta,
+  bytesDe, bytesDescodificados, dimensoesReduzidas, reducoes, LADO_MAXIMO, paraOModelo, prepararImagem, rodadaAParte,
+  vaiTalComoEsta,
 } from '../imagens.js';
 import { levaImagens, pedidoAoModelo } from '../pesquisa.js';
 
@@ -31,6 +32,54 @@ test('redução: a 2000 píxeis pelo lado maior, sem aumentar as pequenas', () =
   assert.ok(!vaiTalComoEsta('image/png', 2 * 1024 * 1024, 1200, 900), 'Mais de 1 MB: reduz-se.');
   assert.ok(!vaiTalComoEsta('image/jpeg', 300000, 4032, 3024), 'Mais de 2000 píxeis: reduz-se.');
   assert.ok(!vaiTalComoEsta('image/heic', 300000, 800, 600), 'Formato que o modelo não lê: converte-se.');
+});
+
+/** O princípio de um JPEG com a rotação *orientacao* no EXIF, com os números do iPhone («MM») ou ao contrário («II»). */
+function jpegComRotacao(orientacao, ordem = 'MM') {
+  const n = (valor, quantos) => {
+    const bytes = Array.from({ length: quantos }, (_, i) => (valor >> (8 * (quantos - 1 - i))) & 0xff);
+    return ordem === 'II' ? bytes.reverse() : bytes;
+  };
+  const letras = (texto) => [...texto].map((c) => c.charCodeAt(0));
+  const exif = [...letras('Exif'), 0, 0, ...letras(ordem), ...n(42, 2), ...n(8, 4),
+    ...n(2, 2), // dois campos: o fabricante e a rotação
+    ...n(0x010f, 2), ...n(2, 2), ...n(4, 4), ...letras('abc'), 0,
+    ...n(0x0112, 2), ...n(3, 2), ...n(1, 4), ...n(orientacao, 2), 0, 0, ...n(0, 4)];
+  const jfif = [0xff, 0xe0, 0, 16, ...letras('JFIF'), 0, 1, 1, 0, 0, 1, 0, 1, 0, 0];
+  return new Uint8Array([0xff, 0xd8, ...jfif, 0xff, 0xe1, (exif.length + 2) >> 8, (exif.length + 2) & 0xff, ...exif,
+    0xff, 0xda, 0, 2]);
+}
+
+test('a rotação que o telemóvel guarda à parte: lê-se no EXIF, nas duas ordens dos números', () => {
+  for (const ordem of ['MM', 'II']) {
+    for (const rodada of [3, 6, 8]) assert.ok(rodadaAParte(jpegComRotacao(rodada, ordem)), `${ordem} ${rodada}`);
+    assert.ok(!rodadaAParte(jpegComRotacao(1, ordem)), 'De pé: não há nada a rodar.');
+  }
+  assert.ok(!rodadaAParte(new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2])), 'Sem EXIF.');
+  assert.ok(!rodadaAParte(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0])), 'Um PNG.');
+  assert.ok(!rodadaAParte(jpegComRotacao(6).slice(0, 40)), 'Cortado a meio do EXIF: segue como está.');
+  assert.ok(!rodadaAParte(new Uint8Array()));
+});
+
+test('uma fotografia pequena de telemóvel vai de pé: desenha-se outra vez, em vez de seguir tal como está', async () => {
+  const desenhadas = [];
+  const documento = { createElement: () => ({
+    getContext: () => ({ fillRect() {}, drawImage: (_imagem, _x, _y, largura, altura) => desenhadas.push([largura, altura]) }),
+    toDataURL: () => 'data:image/jpeg;base64,REVE',
+  }) };
+  const antes = { createImageBitmap: globalThis.createImageBitmap, FileReader: globalThis.FileReader };
+  // O browser já dá a imagem como se vê: 600×800, ao alto.
+  globalThis.createImageBitmap = async () => ({ width: 600, height: 800, close() {} });
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,Q09NTw=='; this.onload(); } };
+  try {
+    const fotografia = (orientacao) => new Blob([jpegComRotacao(orientacao)], { type: 'image/jpeg' });
+    assert.equal(await prepararImagem(fotografia(1), documento), 'data:image/jpeg;base64,Q09NTw==');
+    assert.deepEqual(desenhadas, []);
+    assert.equal(await prepararImagem(fotografia(6), documento), 'data:image/jpeg;base64,REVE');
+    assert.deepEqual(desenhadas, [[600, 800]]);
+  } finally {
+    Object.assign(globalThis, antes);
+  }
 });
 
 test('a mensagem com imagens vai em blocos de texto e imagem; sem imagens, só texto', () => {

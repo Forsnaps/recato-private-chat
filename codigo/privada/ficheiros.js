@@ -10,7 +10,8 @@ import DADOS from './ficheiros.json' with { type: 'json' };
 export const FAZEM_FICHEIROS = new Set(['create_file', 'append_to_file']);
 /** As ferramentas dos ficheiros do chat (FILE_TOOLS_OPENAI), as quatro, como lá. */
 export const FERRAMENTAS_DE_FICHEIROS = DADOS.ficheiros.ferramentas;
-/** As regras dos ficheiros do chat (FILES_PROMPT). */
+/** As regras dos ficheiros do chat (FILES_PROMPT), sem o que só há na janela dele (a pré-visualização e «Editar»:
+ *  ficheiros_do_chat.py, regra_dos_ficheiros). */
 export const REGRAS_DOS_FICHEIROS = DADOS.ficheiros.prompt;
 
 const A_PREPARAR = ['A preparar %(nome)s…', 'Preparing %(nome)s…'];
@@ -65,17 +66,22 @@ export function ordemDaEntrega(emFalta, feitos) {
  * Um ficheiro pedido pelo modelo (create_file ou append_to_file), feito pelo
  * Python do ecrã: o que o modelo recebe, como _execute_file_tool no chat. O
  * ficheiro fica em *feitos* (os desta chamada: só se acrescenta a um ficheiro
- * criado nela) e o ecrã sabe dele por *aoFicheiro*.
+ * criado nela) e o ecrã sabe dele por *aoFicheiro*. *entregues*: os que a
+ * resposta já entregou — um create_file com o nome de um deles refaz esse, com
+ * o mesmo id, e a pessoa recebe só um (24/12/2026, como no chat).
  */
-export async function ficheiroPedido(nome, argumentos, { ficheiros, feitos, lingua = 'pt', etapa, aoFicheiro }) {
+export async function ficheiroPedido(nome, argumentos, { ficheiros, feitos, entregues = [], lingua = 'pt', etapa,
+  aoFicheiro }) {
   try {
     if (nome === 'create_file') {
       etapa?.(aPreparar(String(argumentos?.name || '…'), lingua));
-      const id = ficheiros.novoId();
-      const r = await ficheiros.criar(argumentos, id);
+      const anteriores = Object.fromEntries([...entregues].map((f) => [f.nome, f.id]));
+      const r = await ficheiros.criar(argumentos, ficheiros.novoId(), anteriores);
       if (r.erro) return r.erro;
-      const ficheiro = { id, nome: r.nome, formato: r.formato, mime: r.mime, fonte: r.fonte };
-      feitos.push(ficheiro);
+      const ficheiro = { id: r.id, nome: r.nome, formato: r.formato, mime: r.mime, fonte: r.fonte };
+      const refeito = feitos.findIndex((f) => f.id === ficheiro.id);
+      if (refeito < 0) feitos.push(ficheiro);
+      else feitos[refeito] = ficheiro;
       aoFicheiro?.(ficheiro, r.dados);
       return r.saida;
     }

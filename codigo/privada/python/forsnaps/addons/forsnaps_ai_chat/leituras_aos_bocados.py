@@ -44,6 +44,7 @@ class Guardados:
     def __init__(self, com_ficheiros=True):
         self.com_ficheiros = com_ficheiros
         self._pasta = None
+        self._fechado = False
         self._textos = {}
         self._metas = {}
         self._ficheiros = {}
@@ -51,10 +52,11 @@ class Guardados:
 
     def _escrever(self, dados):
         with self._trinco:
+            if self._fechado:
+                return None
             if self._pasta is None:
                 self._pasta = tempfile.mkdtemp(prefix='forsnaps_leituras_')
-            pasta = self._pasta
-        (descritor, caminho) = tempfile.mkstemp(dir=pasta)
+            descritor, caminho = tempfile.mkstemp(dir=self._pasta)
         with os.fdopen(descritor, 'wb') as ficheiro:
             ficheiro.write(dados)
         return caminho
@@ -69,7 +71,11 @@ class Guardados:
 
     def guardar_texto(self, chave, texto, **meta):
         caminho = self._escrever(texto.encode('utf-8'))
+        if caminho is None:
+            return
         with self._trinco:
+            if self._fechado:
+                return
             antigo = self._textos.get(chave)
             self._textos[chave] = caminho
             self._metas[chave] = dict(meta)
@@ -93,7 +99,11 @@ class Guardados:
 
     def guardar_ficheiro(self, endereco, nome, dados):
         caminho = self._escrever(dados)
+        if caminho is None:
+            return
         with self._trinco:
+            if self._fechado:
+                return
             antigo = self._ficheiros.get(endereco)
             self._ficheiros[endereco] = (nome, caminho)
         if antigo:
@@ -113,7 +123,8 @@ class Guardados:
 
     def fechar(self):
         with self._trinco:
-            (pasta, self._pasta) = (self._pasta, None)
+            self._fechado = True
+            pasta, self._pasta = (self._pasta, None)
             self._textos.clear()
             self._metas.clear()
             self._ficheiros.clear()

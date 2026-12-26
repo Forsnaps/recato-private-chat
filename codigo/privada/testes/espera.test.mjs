@@ -1,13 +1,17 @@
 // Testes de privada/espera.js (28/10/2026, pedido do Pedro: fechar o separador
 // não interrompe a resposta): o que fica guardado neste aparelho, cifrado, e a
 // resposta que o carteiro guardou, lida aos bocados e aberta como o SDK a
-// abre (com a resposta verdadeira da caixa-forte de dados/). Correm com: npm test
+// abre (com a resposta verdadeira da caixa-forte de dados/). O que o ecrã faz
+// com isto está em espera_no_ecra.test.mjs. Correm com: npm test
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { aleatorio } from '../bytes.js';
-import { bytesDaResposta, criarEsperas, fluxoGuardado, INTERVALO_MS, PRAZO_DIAS, quandoAVista } from '../espera.js';
+import {
+  bytesDaResposta, comAsPorLerNoFim, criarEsperas, criarRegisto, fluxoGuardado, INTERVALO_MS, PRAZO_DIAS, quandoAVista,
+  semAsPorLer,
+} from '../espera.js';
 import { criarChaveDoNavegador } from '../navegador.js';
 import { RespostaParada } from '../pesquisa.js';
 
@@ -157,15 +161,18 @@ test('sem o segredo, ou sem a resposta no servidor, o fluxo guardado falha logo 
     segredo: { data: Buffer.from(aleatorio(32)).toString('base64') }, esperar: async () => {} }), { status: 404 });
 });
 
-test('a espera só se dá por acabada com o ecrã à vista: escondido (o separador fechado ainda vivo), quando voltar', () => {
+test('a espera só se dá por acabada com o ecrã à vista: escondido (o separador fechado ainda vivo), quando voltar', async () => {
   // Achado no Chrome do Android (30/10/2026): o separador fechado fica vivo uns segundos e acabava a resposta sozinho.
   const documento = new EventTarget();
   documento.visibilityState = 'visible';
   const feitos = [];
-  quandoAVista(documento, () => feitos.push('à vista'));
-  assert.deepEqual(feitos, ['à vista'], 'À vista: já.');
+  await quandoAVista(documento, async () => {
+    await new Promise(setImmediate);
+    feitos.push('à vista');
+  }, () => feitos.push('depois'));
+  assert.deepEqual(feitos, ['à vista'], 'À vista: já, e acaba com ela feita.');
   documento.visibilityState = 'hidden';
-  quandoAVista(documento, () => feitos.push('depois'));
+  await quandoAVista(documento, () => feitos.push('à vista'), () => feitos.push('depois'));
   documento.dispatchEvent(new Event('visibilitychange'));
   assert.deepEqual(feitos, ['à vista'], 'Escondido: ainda não.');
   documento.visibilityState = 'visible';
@@ -180,4 +187,104 @@ test('cortada pelo saldo (14/11/2026): lê-se o que chegou, e quem volta acaba a
     bocados: [base64('meia')], seguinte: 1 }]), 'n1', semEspera));
   assert.deepEqual(bocados.map((b) => Buffer.from(b).toString()), ['meia'],
     'não se pede outra vez: pagava-se de novo o que já se tinha lido');
+});
+
+// O que a pessoa escreve a meio de uma resposta (24/12/2026): só ia para a espera com a ronda seguinte, e perdia-se se o
+// ecrã fechasse antes dela.
+test('o que se escreve a meio fica logo na espera, com a ronda em curso; retomada, junta-se-lhe o que vier', async () => {
+  const esperas = esperasDe(armazem());
+  const porLer = [];
+  const dados = { fase: 'ronda', conversa: { mensagens: [{ papel: 'eu', texto: 'Marca a reunião.' }] },
+    ronda: { numero: 'n1', segredo: null, mensagens: [] } };
+  const registo = criarRegisto('r1', { esperas: () => esperas, porLer: () => [...porLer] });
+  await registo.outraVez();
+  assert.deepEqual(await esperas.lista(), [], 'Sem nada gravado ainda, vai com a primeira gravação.');
+  await registo.gravar(dados);
+  porLer.push('Afinal é quarta.');
+  await registo.outraVez();
+  const [guardado] = await esperas.lista();
+  assert.deepEqual(guardado, { ...dados, id: 'r1', criado: guardado.criado, porLer: ['Afinal é quarta.'] });
+  // O ecrã fechou e voltou a abrir, com a mesma ronda ainda a chegar.
+  const retomado = criarRegisto('r1', { esperas: () => esperas, porLer: () => [...porLer], gravado: guardado });
+  porLer.push('E avisa a Ana.');
+  await retomado.outraVez();
+  const [outra] = await esperas.lista();
+  assert.deepEqual([outra.porLer, outra.ronda], [['Afinal é quarta.', 'E avisa a Ana.'], dados.ronda]);
+  // A ronda seguinte já as leva: o que está por ler é o de agora, não o de quando a resposta se retomou.
+  porLer.length = 0;
+  await retomado.gravar({ ...dados, ronda: { ...dados.ronda, numero: 'n2' } });
+  const [depois] = await esperas.lista();
+  assert.deepEqual([depois.porLer, depois.ronda.numero], [[], 'n2']);
+});
+
+test('grava-se uma vez de cada vez, pela ordem; sem espaço a resposta continua, e o que se apagou não volta', async () => {
+  const feito = [];
+  let soltar;
+  const presa = new Promise((resolver) => { soltar = resolver; });
+  const esperas = {
+    guardar: async ({ fase }) => {
+      if (fase === 'preparar') await presa;
+      feito.push(`guardar ${fase}`);
+      if (fase === 'ronda 1') throw new DOMException('Sem espaço.', 'QuotaExceededError');
+    },
+    apagar: async (id) => { feito.push(`apagar ${id}`); },
+  };
+  const registo = criarRegisto('r1', { esperas: () => esperas, porLer: () => [] });
+  const gravadas = ['preparar', 'ronda 1', 'ronda 2'].map((fase) => registo.gravar({ fase }));
+  const apagado = registo.apagar();
+  registo.outraVez();
+  soltar();
+  await apagado;
+  await registo.outraVez();
+  assert.deepEqual(feito, ['guardar preparar', 'guardar ronda 1', 'guardar ronda 2', 'apagar r1']);
+  assert.deepEqual(await Promise.all(gravadas), [true, false, true], 'Quem gravou sabe se ficou.');
+  // Antes de as esperas da conta estarem prontas, não há onde guardar.
+  const cedo = criarRegisto('r2', { esperas: () => null, porLer: () => [] });
+  await cedo.gravar({ fase: 'preparar' });
+  assert.equal(await cedo.meu(), false);
+});
+
+test('cada ecrã sabe se o que está guardado ainda é o dele, ou se outro o continuou ou apagou (24/12/2026)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const depois = () => t.mock.timers.tick(5);
+  const deste = esperasDe(armazem());
+  let semEspaco = false;
+  const esperas = { ...deste, guardar: async (registo) => {
+    if (semEspaco) throw new DOMException('Sem espaço.', 'QuotaExceededError');
+    await deste.guardar(registo);
+  } };
+  await esperas.guardar({ id: 'r0', criado: Date.now() });
+  depois();
+  const abrir = (gravado = null) => criarRegisto('r1', { esperas: () => esperas, porLer: () => [], gravado });
+  const primeiro = abrir();
+  await primeiro.gravar({ fase: 'preparar' });
+  depois();
+  await primeiro.gravar({ fase: 'ronda' });
+  assert.equal(await primeiro.meu(), true);
+  // Sem espaço, fica o que já lá estava, que também é dele. Sem se conseguir ler o que lá está, não se sabe.
+  depois();
+  semEspaco = true;
+  await primeiro.gravar({ fase: 'ronda' });
+  semEspaco = false;
+  assert.equal(await primeiro.meu(), true);
+  esperas.lista = async () => { throw new Error('sem IndexedDB'); };
+  assert.equal(await primeiro.meu(), false);
+  esperas.lista = deste.lista;
+  // Outro ecrã retoma-o: enquanto não grava nada, é dos dois; depois, só dele.
+  const segundo = abrir((await esperas.lista())[1]);
+  assert.deepEqual([await primeiro.meu(), await segundo.meu()], [true, true]);
+  depois();
+  await segundo.outraVez();
+  assert.deepEqual([await primeiro.meu(), await segundo.meu()], [false, true]);
+  await segundo.apagar();
+  assert.deepEqual([await primeiro.meu(), await segundo.meu()], [false, false]);
+});
+
+test('o que o modelo ainda não leu não vai no histórico, e passa para depois da resposta que o apanhou', () => {
+  const [pergunta, lida, uma, outra, resposta] = [{ papel: 'eu', texto: 'Marca a reunião.' },
+    { papel: 'eu', texto: 'É em Lisboa.', aMeio: 'entregue' }, { papel: 'eu', texto: 'Afinal é quarta.', aMeio: 'a_caminho' },
+    { papel: 'eu', texto: 'E avisa a Ana.', aMeio: 'a_caminho' }, { papel: 'recato', texto: 'Marquei.' }];
+  const fila = [{ entrada: uma }, { entrada: outra }];
+  assert.deepEqual(semAsPorLer([pergunta, lida, uma, outra, resposta], fila), [pergunta, lida, resposta]);
+  assert.deepEqual(comAsPorLerNoFim([pergunta, lida, uma, outra, resposta], fila), [pergunta, lida, resposta, uma, outra]);
 });

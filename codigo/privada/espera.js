@@ -102,18 +102,70 @@ export function criarEsperas({ armazem, fechar, abrir, conta }) {
   };
 }
 
-/** *fazer()* já, com o ecrã à vista; com ele escondido (*documento*.visibilityState), quando voltar à vista
+/**
+ * O que uma resposta tem gravado neste aparelho: o registo *id* das *esperas()* da conta (null enquanto não as há).
+ *
+ * Leva também o que a pessoa escreveu a meio e o modelo ainda não leu (*porLer()*, os textos): *outraVez()* grava-o logo
+ * que ela escreve (24/12/2026; ia só na ronda seguinte, e perdia-se se o ecrã fechasse antes dela). *gravado*: o registo
+ * de uma resposta que se retoma.
+ *
+ * Grava-se uma vez de cada vez, pela ordem: a ronda seguinte não fica por baixo de uma gravação atrasada, e o que se
+ * apagou não volta. Se o browser não deixar guardar (*gravar()* dá false), a resposta continua: só não fica à espera.
+ */
+export function criarRegisto(id, { esperas, porLer, gravado = null }) {
+  let ultimo = gravado;
+  /** Quando se gravou o que este ecrã lá deixou, ou o que lá encontrou. */
+  let criado = gravado?.criado;
+  let fila = Promise.resolve();
+  const aSeguir = (fazer) => {
+    fila = fila.then(fazer).then(() => true, () => false);
+    return fila;
+  };
+  const registo = {
+    gravar(dados) {
+      ultimo = dados;
+      const inteiro = { ...dados, id, criado: Date.now(), porLer: porLer() };
+      return aSeguir(async () => {
+        await esperas()?.guardar(inteiro);
+        criado = inteiro.criado;
+      });
+    },
+    outraVez: () => (ultimo ? registo.gravar(ultimo) : fila),
+    /** Se o que lá está ainda é o deste ecrã: outro pode tê-lo continuado, ou apagado, entretanto (24/12/2026). */
+    async meu() {
+      const lista = await esperas()?.lista().catch(() => []);
+      return lista?.find((r) => r.id === id)?.criado === criado;
+    },
+    apagar() {
+      ultimo = null;
+      return aSeguir(() => esperas()?.apagar(id));
+    },
+  };
+  return registo;
+}
+
+/** As *mensagens* da conversa sem as que a pessoa escreveu a meio e o modelo ainda não leu (*fila*: cada uma com a
+ *  *entrada* dela na conversa). Essas vão-lhe à parte, na ronda seguinte: no histórico, lia-as duas vezes. */
+export const semAsPorLer = (mensagens, fila) => mensagens.filter((m) => !fila.some(({ entrada }) => entrada === m));
+
+/** As *mensagens* com as da *fila* passadas para o fim: a resposta já estava escrita quando elas chegaram. */
+export const comAsPorLerNoFim = (mensagens, fila) => [...semAsPorLer(mensagens, fila),
+  ...fila.map(({ entrada }) => entrada)];
+
+/** *fazer()* já, com o ecrã à vista; com ele escondido (*documento*.visibilityState), *depois()* quando voltar à vista
  *  (30/10/2026, achado no Chrome do Android: o separador fechado fica vivo uns segundos, para o «Anular», e acabava a
- *  resposta sozinho — apagava a espera sem ninguém a ter visto). Se o ecrã morrer escondido, não se faz. */
-export function quandoAVista(documento, fazer) {
+ *  resposta sozinho — apagava a espera sem ninguém a ter visto). Se o ecrã morrer escondido, não se faz. Acaba com o que
+ *  se fez já: quem tem o trinco da espera só o larga depois de a apagar (24/12/2026: outro separador ainda a apanhava, e
+ *  pedia a resposta outra vez ao modelo). O *depois* já não tem o trinco: outro separador pode estar com ela. */
+export async function quandoAVista(documento, fazer, depois) {
   if (documento.visibilityState !== 'hidden') {
-    fazer();
+    await fazer();
     return;
   }
   const aoMudar = () => {
     if (documento.visibilityState === 'hidden') return;
     documento.removeEventListener('visibilitychange', aoMudar);
-    fazer();
+    depois();
   };
   documento.addEventListener('visibilitychange', aoMudar);
 }

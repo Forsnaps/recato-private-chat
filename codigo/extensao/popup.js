@@ -1,6 +1,6 @@
 // O popup do ícone da extensão: o que ela faz e, na página
 // privada.recato.ai, o resultado da conferência desse separador.
-import { textos } from './textos.js';
+import { textoDoResultado, textos } from './textos.js';
 
 const api = globalThis.browser || globalThis.chrome;
 const t = textos(navigator.language);
@@ -18,6 +18,6 @@ if (!separador?.url?.startsWith('https://privada.recato.ai/')) {
 } else {
   const chave = `conferencia:${separador.id}`;
   const resultado = (await api.storage.session.get(chave))[chave];
-  $('estado').textContent = resultado?.estado === 'conferida' ? t.conferida(resultado.versao) : t[resultado?.estado] || t.erro;
+  $('estado').textContent = textoDoResultado(t, resultado);
   $('estado').classList.add(resultado?.estado === 'conferida' ? 'conferida' : 'por-conferir');
 }

@@ -25,7 +25,9 @@
 //
 // O modelo (só o GLM-5.3 da Privatemode), o nível de pensamento e as rondas
 // da pesquisa na web estão em pesquisa.js: cada pesquisa que o modelo pede só
-// sai daqui depois de a pessoa a confirmar, e só sai a frase (ou o endereço).
+// sai daqui depois de a pessoa a confirmar, e só sai o que ela vê: a frase, com
+// o site ou a data a que se limita (ou, para abrir uma página, o endereço dela
+// e as palavras a procurar lá).
 //
 // Os ficheiros (27/10/2026, decisão do Pedro: «mesmo código»): Word, Excel,
 // PowerPoint, PDF, CSV e texto, feitos neste ecrã pelo mesmo código Python do
@@ -49,18 +51,22 @@ import {
   LIMITES_DOS_ANEXOS, lerAnexos, lerAsPaginas, MAX_TOKENS_DAS_FICHAS, orcamentoDoHistorico, originaisParaGuardar,
   REGRA_DAS_FICHAS, temFichas, textoDosAnexos, textoParaProcurar,
 } from './anexos.js';
+import { aVista } from './a_vista.js';
 import { chaveDoSemSaldo, corPorCima, corValida, siteAutorizado } from './aspeto.js';
 import { b64, de64 } from './bytes.js';
-import { criarEsperas, fluxoGuardado, quandoAVista } from './espera.js';
+import {
+  comAsPorLerNoFim, criarEsperas, criarRegisto, fluxoGuardado, quandoAVista, semAsPorLer,
+} from './espera.js';
 import { avisos, eDaRede } from './falhas.js';
 import { REGRAS_DOS_FICHEIROS } from './ficheiros.js';
 import { descreverAsDeFora, paraOModelo, prepararImagem, PROMPT_DESCREVER } from './imagens.js';
+import { comALinhaDaLingua, linhaDaLingua } from './lingua.js';
 import { desenharPaginas } from './paginas.js';
 import { armazemIndexedDB, enderecoDoRecato, linguaDaLigacao } from './navegador.js';
 import {
-  blocoDaData, comTentativas, confirmacaoDaConversa, desistiuEmBaixo, eSaldoEmUso, esperarComSinal,
-  lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, NIVEL_POR_OMISSAO, pedidoAoModelo, REGRAS_DA_PESQUISA,
-  responder, RespostaParada, RespostaSemSaldo, SEM_PRAZO_MS,
+  aceitarOsResultados, blocoDaData, comTentativas, confirmacaoDaConversa, conhecerEnderecos, desistiuEmBaixo, eSaldoEmUso,
+  esperarComSinal, lerFluxo, MODELO, MODELO_DAS_IMAGENS, nivelDa, NIVEL_ALTO, NIVEL_BAIXO, NIVEL_MAXIMO, NIVEL_POR_OMISSAO, pedidoAoModelo,
+  REGRA_DE_LINGUA, REGRAS_DA_PESQUISA, responder, RespostaParada, RespostaSemSaldo, SEM_PRAZO_MS,
 } from './pesquisa.js';
 import { criarPlataforma } from './plataforma.js';
 import { criarPython } from './python.js';
@@ -90,18 +96,22 @@ const t = (chave) => ((NA_JANELA && TEXTOS_DA_JANELA[chave])
   || (plataforma.onde !== 'app' && TEXTOS_DO_BROWSER[chave]) || TEXTOS[chave])[PT ? 0 : 1];
 const LINGUA = PT ? 'pt' : 'en';
 
+// A língua da resposta é a regra do chat (REGRA_DE_LINGUA, 24/12/2026).
 const SISTEMA = PT
   ? 'Tu és o Recato, um assistente de IA de uma empresa portuguesa, '
     // Na janela (29/11/2026), dentro da app de uma empresa: desde a noite de 29/11 a janela é para apps, não sites.
     + (NA_JANELA ? 'numa janela de conversa privada dentro da app de uma empresa: ' : 'numa conversa privada: ')
-    + 'o que o utilizador escreve só é lido dentro de uma caixa-forte verificável. Responde em '
-    + 'português de Portugal (nunca do Brasil), salvo pedido noutra língua. Sê claro e direto. '
+    + `o que o utilizador escreve só é lido dentro de uma caixa-forte verificável. ${REGRA_DE_LINGUA.pt} `
+    + 'Sê claro e direto. '
     + 'Vês as imagens que o utilizador juntar e lês os documentos que ele anexar (PDF, Word, Excel, PowerPoint e '
     + 'texto: vão com a mensagem dele, em ANEXOS DO UTILIZADOR). Podes devolver '
     + 'ficheiros Word, Excel, PowerPoint, PDF, CSV ou texto (ver FICHEIROS). Tens '
     + 'pesquisa na web (ver PESQUISA NA WEB), mas '
-    + 'cada pesquisa e cada página só saem da caixa-forte depois de o utilizador as confirmar no '
-    + 'ecrã: pede só as que fazem falta e, se ele não as autorizar, responde sem elas e di-lo. '
+    + 'cada pesquisa só sai da caixa-forte depois de o utilizador a confirmar no ecrã. As páginas dos '
+    + 'resultados de uma pesquisa confirmada abrem sem outra confirmação; qualquer outro endereço, e as '
+    + 'palavras a procurar numa página (procurar), também se confirmam. Nada disto pergunta se ele escolheu '
+    + 'não voltar a ser perguntado nesta conversa. Pede só o que faz falta e, se ele não autorizar, responde '
+    + 'sem isso e di-lo. '
     // Imagens e vídeos novos (21/11/2026, pedido do Pedro): quem os cria fica fora da caixa-forte, por isso aqui
     // não há essa função — o modelo di-lo e diz como a ter, em vez de prometer o que não pode fazer.
     // Na janela de um site (29/11/2026), quem conversa não tem conta no Recato: não há conversa normal para onde o
@@ -113,21 +123,24 @@ const SISTEMA = PT
         + 'da caixa-forte. Se to pedirem, diz numa frase que ela não existe aqui e que, para a ter, o utilizador pode '
         + 'fechar este ecrã e pedir numa conversa normal do Recato; depois ajuda no que der sem ela. ')
     + 'Nunca inventes factos, números, leis ou citações; quando não tens certeza, di-lo. '
-    // Quem é (14/11/2026): sem isto, perguntado, o modelo dizia que empresa o treinou — como no chat do Recato,
-    // diz só que é um modelo aberto, na caixa-forte, na União Europeia.
+    // Quem é (14/11/2026). Desde 25/12/2026 (o Pedro: «pode dizer») diz também que modelo é e quem o criou, como no
+    // chat do Recato, e que esse criador não recebe as conversas; a empresa que o aloja continua por dizer.
     + 'Se te perguntarem que modelo és, quem te criou ou quem te fez, diz só que és o Recato e que corres sobre '
-    + 'um modelo aberto, dentro da caixa-forte, em servidores na União Europeia; não digas que empresa criou o '
-    + 'modelo nem que empresa o aloja, mesmo que insistam.'
+    + 'o GLM-5.3 (com imagens, o GLM-5.3 Flash), um modelo aberto, criado pela Z.ai, uma empresa chinesa que não '
+    + 'recebe as conversas, dentro da caixa-forte, em servidores na União Europeia; não digas que empresa aloja o '
+    + 'modelo, mesmo que insistam.'
   : 'You are Recato, an AI assistant from a Portuguese company, '
     + (NA_JANELA ? 'in a private chat window inside a company\'s app: ' : 'in a private chat: ')
-    + 'what the user writes is only read inside a verifiable secure enclave. Reply in the user\'s language. Be '
+    + `what the user writes is only read inside a verifiable secure enclave. ${REGRA_DE_LINGUA.en} Be `
     + 'clear and direct. You can see the images the user adds and read the documents they attach (PDF, Word, '
     + 'Excel, PowerPoint and text: they come with their message, under ANEXOS DO UTILIZADOR). You '
     + 'can return Word, Excel, PowerPoint, PDF, CSV or text files (see FICHEIROS, in Portuguese). '
     + 'You can search the web (see PESQUISA '
-    + 'NA WEB, in Portuguese), but each search and each page only leaves the secure enclave after the '
-    + 'user confirms it on screen: ask only for those you need and, if the user declines, answer '
-    + 'without them and say so. '
+    + 'NA WEB, in Portuguese), but each search only leaves the secure enclave after the user confirms it '
+    + 'on screen. The pages in the results of a confirmed search open without another confirmation; any '
+    + 'other address, and words to look for in a page (procurar), need one too. None of this asks if the user '
+    + 'chose not to be asked again in this chat. Ask only for what you need and, if the user declines, answer '
+    + 'without it and say so. '
     + (NA_JANELA
       ? 'You do not create images or videos: that function does not exist in this chat, because it would take the '
         + 'request out of the secure enclave. If asked, say in one sentence that it does not exist here; then help as '
@@ -138,8 +151,9 @@ const SISTEMA = PT
         + 'conversation; then help as far as you can without it. ')
     + 'Never make up facts, numbers, laws or quotes; say so when you are '
     + 'not sure. If you are asked which model you are, who created you or who made you, say only that you '
-    + 'are Recato and that you run on an open model, inside the secure enclave, on servers in the European '
-    + 'Union; do not say which company created the model or which company hosts it, even if pressed.';
+    + 'are Recato and that you run on GLM-5.3 (with images, GLM-5.3 Flash), an open model, created by Z.ai, a '
+    + 'Chinese company that does not receive the conversations, inside the secure enclave, on servers in the '
+    + 'European Union; do not say which company hosts the model, even if pressed.';
 
 /** As instruções do modelo, com a data e a hora de agora e as regras da
  *  pesquisa na web e dos ficheiros do chat do Recato; numa conversa com anexos
@@ -379,7 +393,7 @@ function mostrarConversa(conversa) {
   for (const m of conversa.mensagens) {
     mensagem(m.papel, m.texto, { imagens: m.imagens || [], ficheiros: m.ficheiros || [], anexos: m.anexos || [],
       // A nota da mensagem escrita a meio do trabalho (08/12/2026): ao voltar à conversa, continua lá.
-      nota: !m.aMeio ? '' : m.aMeio === 'a_seguir' ? t('a_meio_seguir') : t('a_meio_nota') });
+      nota: m.aMeio ? t('a_meio_nota') : '' });
   }
   mostrarNivel();
   mostrarWebSemPerguntar();
@@ -401,6 +415,18 @@ const NOTA_A_SEGUIR_MS = 100;
 /** O balão da resposta em curso (o «…» que vai crescendo): uma mensagem escrita a meio entra antes dele, e não por baixo
  *  da resposta (08/12/2026). */
 let caixaDaResposta = null;
+
+/** O que a pessoa escreve com a resposta a caminho (08/12/2026): entra no mesmo pedido, na ronda seguinte do modelo;
+ *  aparece já na conversa e não espera pelo fim. Fica logo na espera da resposta (24/12/2026). */
+function escreverAMeio(...textos) {
+  for (const texto of textos) {
+    const entrada = { papel: 'eu', texto, aMeio: 'a_caminho' };
+    atual.mensagens.push(entrada);
+    const caixa = mensagem('eu', texto, { nota: t('a_meio_nota'), antesDe: caixaDaResposta });
+    aMeio.push({ texto, conversa: atual, entrada, caixa });
+  }
+  esperaAtual?.outraVez();
+}
 
 /** A resposta em curso e o seu «Parar» (28/10/2026, pedido do Pedro: só o
  *  «Parar» a para; fechar o ecrã ou a app não). */
@@ -642,15 +668,20 @@ let esperas = null;
 let esperaAtual = null;
 
 /** O que uma resposta à espera guarda da conversa (espera.js), para a
- *  retomar; *semAUltima*: sem a mensagem que a pessoa acabou de escrever
- *  (volta a enviar-se). */
+ *  retomar, sem o que o modelo ainda não leu (vai à parte: criarRegisto);
+ *  *semAUltima*: sem a mensagem que a pessoa acabou de escrever (volta a
+ *  enviar-se). */
 function instantaneo(conversa, { semAUltima = false } = {}) {
   const emMemoria = bytesDosAnexos(conversa);
-  const mensagens = semAUltima ? conversa.mensagens.slice(0, -1) : conversa.mensagens;
+  const mensagens = semAsPorLer(conversa.mensagens, aMeio).slice(0, semAUltima ? -1 : undefined);
   return { mensagens, nivel: nivelDa(conversa), nivelMaximo: nivelDa(conversa) === NIVEL_MAXIMO,
     pesquisaSemPerguntar: !!conversa.pesquisaSemPerguntar,
     // As páginas já aceites nesta conversa (pesquisa.js, confirmacaoDaConversa; D6, 05/12/2026).
     paginasAceites: conversa.paginasAceites || [],
+    // E os endereços que as pesquisas e as páginas lhe deram a conhecer (22/12/2026).
+    enderecosDasPesquisas: conversa.enderecosDasPesquisas || [],
+    enderecosDasPaginas: conversa.enderecosDasPaginas || [],
+    ligacoesSeguidas: conversa.ligacoesSeguidas || [],
     ficheiroSeguinte: conversa.ficheiroSeguinte || 0,
     // As descrições das imagens que não cabem no pedido (V37): a resposta retomada não as pede outra vez.
     descricoes: [...(conversa.descricoes || [])],
@@ -661,26 +692,41 @@ function instantaneo(conversa, { semAUltima = false } = {}) {
  * A espera de uma resposta: o pedir() do responder (pesquisa.js) com um número
  * novo em cada ronda, guardada neste aparelho antes de o pedido sair. Uma nova
  * tentativa da mesma ronda (a rede caiu a meio) lê primeiro a resposta que o
- * servidor guardou: não se pede outra ao modelo. *retomar*: a ronda que ficou
- * à espera ({numero, segredo, mensagens}), que se lê do servidor.
+ * servidor guardou: não se pede outra ao modelo.
+ *
+ * *deAntes*: a espera que esta continua (24/12/2026), com o mesmo registo e o
+ * mesmo trinco: a da resposta anterior, se a pessoa escreveu esta mensagem a
+ * meio dela (com outra espera, fechar o ecrã entre as duas perdia a mensagem,
+ * ou pagava-a duas vezes), ou o registo que ficou neste aparelho, com a *ronda*
+ * dele ({numero, segredo, mensagens}), que se lê do servidor.
  */
-function criarEspera(conversa, { id = crypto.randomUUID(), ficheiros, retomar = null } = {}) {
-  const numeros = [];
-  let ronda = retomar ? { ...retomar, pedido: null } : null;
-  let primeira = !!retomar;
+function criarEspera(conversa, { ficheiros, deAntes = null } = {}) {
+  const id = deAntes?.id || crypto.randomUUID();
+  let ronda = deAntes?.ronda ? { ...deAntes.ronda, pedido: null } : null;
+  let primeira = !!ronda;
+  // As respostas que o servidor ainda guarda. Um registo de antes de 24/12/2026 só diz a da ronda.
+  const numeros = deAntes?.numeros || (ronda ? [ronda.numero] : []);
+  const esquecer = () => {
+    for (const numero of new Set(numeros.splice(0))) servidor.apagarResposta(numero).catch(() => {});
+  };
+  const registo = deAntes?.registo || criarRegisto(id, { esperas: () => esperas, gravado: deAntes,
+    porLer: () => aMeio.filter((m) => m.conversa === conversa).map((m) => m.texto) });
   const espera = {
     id,
+    numeros,
+    registo,
     bytesImagens: 0,
-    async gravar(fase, extra = {}) {
-      try {
-        await esperas?.guardar({ id, criado: Date.now(), fase, bytesImagens: espera.bytesImagens,
-          ficheiros: [...ficheiros.values()], ...extra });
-      } catch {
-        // Sem onde guardar (o browser não deixa): a resposta continua, só não fica à espera.
-      }
+    gravar: (fase, extra) => registo.gravar({ fase, numeros, bytesImagens: espera.bytesImagens,
+      ficheiros: [...ficheiros.values()], ...extra }),
+    /** A pessoa escreveu a meio desta resposta. */
+    outraVez: registo.outraVez,
+    /** Se a ronda que se segue é a que ficou à espera: já foi pedida, sem o que a pessoa escreveu depois. */
+    aRetomar: () => primeira,
+    /** Antes de ler os documentos e de o 1.º pedido sair: quem volta manda a mensagem outra vez. A resposta anterior, se
+     *  a houve, já vai na conversa que se gravou. */
+    async preparar(pedido) {
+      if (await espera.gravar('preparar', { conversa: instantaneo(conversa, { semAUltima: true }), pedido })) esquecer();
     },
-    /** Antes de ler os documentos e de o 1.º pedido sair: quem volta manda a mensagem outra vez. */
-    preparar: (pedido) => espera.gravar('preparar', { conversa: instantaneo(conversa, { semAUltima: true }), pedido }),
     async pedir(pedido, sinal) {
       if (ronda && (primeira || ronda.pedido === pedido)) {
         primeira = false;
@@ -712,22 +758,21 @@ function criarEspera(conversa, { id = crypto.randomUUID(), ficheiros, retomar = 
     parar() {
       if (ronda?.numero) servidor.pararResposta(ronda.numero).catch(() => {});
     },
-    /** A resposta ficou mostrada: já não espera por ninguém. */
-    async acabar() {
-      await esperas?.apagar(id).catch(() => {});
-      for (const numero of new Set([...numeros, ...(retomar ? [retomar.numero] : [])])) {
-        servidor.apagarResposta(numero).catch(() => {});
-      }
+    /** A resposta ficou mostrada: já não espera por ninguém. *seForMeu*: só se outro separador não a continuou. */
+    async acabar({ seForMeu = false } = {}) {
+      if (seForMeu && !(await registo.meu())) return;
+      await registo.apagar();
+      esquecer();
     },
   };
   return espera;
 }
 
-/** *fazer()* com o trinco da espera *id*: outro separador aberto no mesmo browser não pega nela ao mesmo tempo (se
- *  ele a tem, espera-se que a largue). */
-async function comTrinco(id, fazer) {
+/** *fazer()* com o trinco da espera *id*: outro separador aberto no mesmo browser não pega nela ao mesmo tempo. Se ele a
+ *  tem, espera-se que a largue; com *seLivre*, não se faz nada. */
+async function comTrinco(id, fazer, { seLivre = false } = {}) {
   if (!navigator.locks?.request) return fazer();
-  return navigator.locks.request(`privada.espera.${id}`, () => fazer());
+  return navigator.locks.request(`privada.espera.${id}`, { ifAvailable: seLivre }, (trinco) => (trinco ? fazer() : undefined));
 }
 
 /** A caixa de escrita: só com a caixa-forte verificada. Com uma resposta a caminho, o mesmo botão é «Enviar» quando há
@@ -830,9 +875,11 @@ function voltarAPerguntar() {
 
 // ── a pesquisa na web: a pessoa confirma cada uma ────────────────────
 
-/** O que um pedido do modelo leva para fora (a frase e o site, ou o endereço). */
-const oQueSai = (pedido) => (pedido.tipo === 'pagina' ? pedido.endereco
-  : `«${pedido.frase}»${pedido.site ? ` (${t('no_site')} ${pedido.site})` : ''}`);
+/** O que um pedido do modelo leva para fora: a frase e o site, ou o endereço e o que se procura na página. O que não se
+ *  vê (carateres escondidos, ou que trocam a ordem do texto) aparece com uma marca. */
+const oQueSai = (pedido) => aVista(pedido.tipo === 'pagina'
+  ? `${pedido.endereco}${pedido.procurar ? ` (${t('a_procurar')} «${pedido.procurar}»)` : ''}`
+  : `«${pedido.frase}»${pedido.site ? ` (${t('no_site')} ${pedido.site})` : ''}`, { linhas: false });
 
 /** Pesquisa já autorizada nesta conversa: fica à vista a linha do que saiu. */
 function linhaSemPerguntar(pedido, resposta) {
@@ -865,9 +912,12 @@ function confirmarPesquisa(pedido, resposta) {
     const cartao = el('div', { classe: 'pedido-web' },
       el('p', { classe: 'pedido-titulo' }, pagina ? t('pagina_titulo') : t('pesquisa_titulo')),
       el('p', { classe: 'pedido-frase' }, oQue),
-      el('p', { classe: 'aviso' }, pagina ? t('pagina_explica') : t('pesquisa_explica')),
-      el('label', { classe: 'sempre' }, sempre,
-        el('span', {}, t('sempre_nesta_conversa'), el('small', {}, t('sempre_nota')))),
+      el('p', { classe: 'aviso' }, t(pedido.procurar ? 'pagina_e_palavras_explica'
+        : pagina ? 'pagina_explica' : 'pesquisa_explica')),
+      // Quem já disse para não voltar a perguntar lê porque é que esta pergunta (22/12/2026).
+      pedido.escolhidoPeloModelo ? el('p', { classe: 'aviso' }, t('pagina_porque'))
+        : el('label', { classe: 'sempre' }, sempre,
+          el('span', {}, t('sempre_nesta_conversa'), el('small', {}, t('sempre_nota')))),
       el('p', { classe: 'pedido-pergunta' }, pagina ? t('pagina_pergunta') : t('pesquisa_pergunta')),
       el('div', { classe: 'botoes' },
         botao(pagina ? t('abrir_pagina') : t('pesquisar'), () => decidir(true), 'pequeno'),
@@ -935,8 +985,11 @@ async function lerOsDocumentos(conversa, m, documentos, caixa, sinal) {
   return { semFichas: true };
 }
 
+/** *entradaExistente* e *caixaExistente*: a mensagem escrita a meio que passa a ser a pergunta seguinte; *porLer*: o que
+ *  se escreveu a meio de uma que ainda não tinha saído quando o ecrã fechou; *deAntes*: a espera que continua (criarEspera),
+ *  de que quem chama tem o trinco. */
 async function enviar(texto, { maximo = false, imagens = [], documentos = [], entradaExistente = null,
-  caixaExistente = null } = {}) {
+  caixaExistente = null, porLer = [], deAntes = null } = {}) {
   const conversa = atual;
   // Os ficheiros que esta resposta fizer (create_file, append_to_file, edit_document).
   const ficheiros = new Map();
@@ -950,24 +1003,19 @@ async function enviar(texto, { maximo = false, imagens = [], documentos = [], en
   // dela; passa a pergunta normal sem se duplicar, e a nota da entrega sai.
   const minha = entradaExistente || { papel: 'eu', texto, ...(imagens.length ? { imagens } : {}) };
   if (entradaExistente) {
-    if (entradaExistente.aMeio === 'a_seguir') {
-      // A nota «A seguir» fica um instante à vista (o ecrã desenha-a) e só depois sai (08/12/2026).
-      setTimeout(() => {
-        entradaExistente.aMeio = null;
-        caixaExistente?.querySelector('.a-meio')?.remove();
-      }, NOTA_A_SEGUIR_MS);
-    } else {
-      entradaExistente.aMeio = null;
-      caixaExistente?.querySelector('.a-meio')?.remove();
-    }
+    entradaExistente.aMeio = null;
+    // A nota «A seguir» fica um instante à vista (o ecrã desenha-a) e só depois sai (08/12/2026).
+    setTimeout(() => caixaExistente.querySelector('.a-meio')?.remove(), NOTA_A_SEGUIR_MS);
   } else {
     conversa.mensagens.push(minha);
     mensagem('eu', texto, { imagens, anexos: documentos });
   }
   const caixa = mensagem('recato', '…');
   caixaDaResposta = caixa;
-  const espera = criarEspera(conversa, { ficheiros });
-  await correrResposta(conversa, caixa, { ficheiros, espera, pergunta: entradaExistente ? null : minha, preparar: async (sinal) => {
+  escreverAMeio(...porLer);
+  const espera = criarEspera(conversa, { ficheiros, deAntes });
+  const pergunta = entradaExistente ? null : minha;
+  await correrResposta(conversa, caixa, { ficheiros, espera, pergunta, trincada: !!deAntes, preparar: async (sinal) => {
     // Se o ecrã fechar já aqui, quem volta manda a mensagem outra vez (com os documentos).
     await espera.preparar({ texto, maximo, imagens,
       documentos: documentos.map((d) => ({ nome: d.nome, mime: d.mime, dados: b64(d.dados) })) });
@@ -979,9 +1027,11 @@ async function enviar(texto, { maximo = false, imagens = [], documentos = [], en
     // O texto dos documentos vai como no chat (comOsAnexos): inteiro enquanto couber no pedido, com o sistema e
     // todas as ferramentas que podem ir (D7, 05/12/2026).
     const sistema = instrucoes(conversa, acoes);
-    const resto = pedidoAoModelo([{ role: 'system', content: sistema }], { comFicheiros: true, comFichas: true,
+    // A língua de quem escreve, pelo nome, logo antes da mensagem dela (24/12/2026, lingua.js).
+    const linha = linhaDaLingua(conversa.mensagens, LINGUA);
+    const resto = pedidoAoModelo([{ role: 'system', content: sistema + linha }], { comFicheiros: true, comFichas: true,
       acoes: ferramentasDaJanela(acoes, LINGUA) });
-    const historico = comOsAnexos(conversa.mensagens,
+    const historico = comOsAnexos(semAsPorLer(conversa.mensagens, aMeio),
       { orcamento: orcamentoDoHistorico([resto.messages, resto.tools]) });
     // As fichas falharam e o texto não cabe no pedido: responder sem ele era responder sem o documento (como no chat).
     if (lidos.semFichas && historico.at(-1)?.semOTextoDosAnexos) {
@@ -1000,7 +1050,7 @@ async function enviar(texto, { maximo = false, imagens = [], documentos = [], en
     }
     const { mensagens, bytesImagens } = pedido;
     mostrar(caixa, bytesImagens ? t('a_ver_imagens') : nivel === NIVEL_MAXIMO ? t('a_pensar_maximo') : '…');
-    return { mensagens, bytesImagens, acoes };
+    return { mensagens: comALinhaDaLingua(mensagens, linha), bytesImagens, acoes };
   } });
 }
 
@@ -1025,10 +1075,15 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
     // O que as ações da app deram nesta resposta: a nota que fica com ela, só para o modelo (acoes.js, notaDasAcoes).
     const feitas = [];
     const comANota = () => (feitas.length ? { nota: notaDasAcoes(feitas, LINGUA) } : {});
+    // Sem resposta, a pergunta sai da conversa, e a pessoa volta a fazê-la. Fica se escreveu mais alguma coisa a meio: sem a
+    // pergunta, o modelo não sabia do que se falava (24/12/2026).
+    const tirarAPergunta = () => {
+      if (conversa.mensagens.at(-1) === pergunta) conversa.mensagens = conversa.mensagens.slice(0, -1);
+    };
     try {
       const preparado = await preparar(sinal);
       if (preparado.erro) {
-        if (pergunta) conversa.mensagens = conversa.mensagens.filter((m) => m !== pergunta);
+        tirarAPergunta();
         mostrar(caixa, preparado.erro);
         return;
       }
@@ -1055,9 +1110,13 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
           },
         }),
         pesquisar: async (nome, argumentos) => {
+          const aceitar = aceitarOsResultados(conversa);
           mostrar(caixa, t('a_pesquisar'));
           await renovarSePreciso();
-          return servidor.pesquisar(nome, argumentos);
+          const resultado = await servidor.pesquisar(nome, argumentos);
+          conhecerEnderecos(conversa, resultado);
+          aceitar(resultado);
+          return resultado;
         },
         aoEscrever: (parcial) => mostrar(caixa, semNotaDasAcoes(parcial)),
         aoGastar: (usage, pedido) => servidor.consumo(usage, bytesImagens, pedido).catch(() => {}),
@@ -1070,11 +1129,11 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
         lingua: LINGUA,
         aoEtapa: (etapa) => mostrar(caixa, etapa),
         // Os formatos que a pessoa pediu e os ficheiros que a resposta já fez antes de o ecrã fechar: a entrega.
-        pedidoDaPessoa: conversa.mensagens.findLast((m) => m.papel === 'eu')?.texto || '',
+        pedidoDaPessoa: conversa.mensagens.findLast((m) => m.papel === 'eu' && !m.aMeio)?.texto || '',
         jaEntregues: [...ficheiros.values()],
         // A mensagem que a pessoa escreveu a meio (08/12/2026): esta ronda já a leva, e o modelo continua com ela.
         novasMensagens: () => {
-          const daConversa = aMeio.filter((m) => m.conversa === conversa);
+          const daConversa = espera.aRetomar() ? [] : aMeio.filter((m) => m.conversa === conversa);
           if (!daConversa.length) return [];
           aMeio = aMeio.filter((m) => m.conversa !== conversa);
           for (const m of daConversa) m.entrada.aMeio = 'entregue';
@@ -1111,8 +1170,7 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
         conversa.mensagens.push({ papel: 'recato', texto: cortada, ...(feitos.length ? { ficheiros: feitos } : {}),
           ...comANota() });
       } else {
-        // A pergunta desta resposta sai (não a última mensagem, que pode ser uma escrita a meio do trabalho, 08/12/2026).
-        if (pergunta) conversa.mensagens = conversa.mensagens.filter((m) => m !== pergunta);
+        tirarAPergunta();
         // Em ciclo (pesquisa.js, RespostaEmCiclo), o carteiro também para: cortar a leitura não chega, ele
         // continuava a receber e a guardar a resposta até ao teto (30/10/2026: 25 min e 43 MB de «!!!!»).
         if (e?.codigo === 'ciclo') esperaAtual?.parar();
@@ -1126,24 +1184,28 @@ async function correrResposta(conversa, caixa, { ficheiros, espera, preparar, tr
       paragem = null;
       esperaAtual = null;
       caixaDaResposta = null;
-      // A mensagem que a pessoa escreveu a meio e o fim da resposta apanhou (08/12/2026): segue como a pergunta
-      // seguinte, no lugar do balão que tinha. As outras ficam na fila e seguem no fim da nova resposta.
-      const primeiro = aMeio.find((m) => m.conversa === conversa);
-      if (primeiro && conversa === atual) {
-        aMeio = aMeio.filter((m) => m !== primeiro);
-        // A nota passa a «A seguir» até a resposta nova começar (o balão fica no lugar, sem se duplicar).
-        primeiro.entrada.aMeio = 'a_seguir';
-        const nota = primeiro.caixa?.querySelector('.a-meio');
-        if (nota) nota.textContent = t('a_meio_seguir');
-        enviar(primeiro.texto, { entradaExistente: primeiro.entrada, caixaExistente: primeiro.caixa })
-          .catch((e) => avisos.seFalhar('responder', e));
+      // O que a pessoa escreveu a meio e o fim da resposta apanhou (08/12/2026): passa para depois dela — ficava antes,
+      // e o modelo lia-o fora do sítio (24/12/2026). A primeira segue como a pergunta seguinte, com a nota «A seguir» até
+      // a resposta nova começar; as outras, na 1.ª ronda dela.
+      const porSeguir = conversa === atual ? aMeio.filter((m) => m.conversa === conversa) : [];
+      let seguinte = null;
+      if (porSeguir.length) {
+        const [primeira] = porSeguir;
+        conversa.mensagens = comAsPorLerNoFim(conversa.mensagens, porSeguir);
+        $('mensagens').append(...porSeguir.map((m) => m.caixa));
+        aMeio = aMeio.filter((m) => m !== primeira);
+        primeira.caixa.querySelector('.a-meio').textContent = t('a_meio_seguir');
+        seguinte = enviar(primeira.texto, { entradaExistente: primeira.entrada, caixaExistente: primeira.caixa,
+          deAntes: espera }).catch((e) => avisos.seFalhar('responder', e));
       }
       aplicarCaixa();
       trabalhoAcabou();
       // Mostrada à pessoa, já não espera por ninguém: com o ecrã escondido (no Android, o separador fechado fica
       // vivo uns segundos e acaba-a sozinho) fica à espera até ele voltar à vista — e, se morrer antes, quem voltar
       // tem-na lá (30/10/2026). Até 19/11/2026, com o histórico aberto, acabava logo que a conversa ficava gravada.
-      quandoAVista(document, () => espera.acabar());
+      // Quando volta à vista, outro separador já a pode ter continuado: só se apaga o que ainda é deste (24/12/2026).
+      await (seguinte || quandoAVista(document, () => espera.acabar(),
+        () => comTrinco(espera.id, () => espera.acabar({ seForMeu: true }))));
     }
   };
   if (trincada) await correr();
@@ -1157,10 +1219,10 @@ async function retomar(registo) {
   const conversa = { ...registo.conversa, mensagens: [...registo.conversa.mensagens],
     descricoes: new Map(registo.conversa.descricoes || []) };
   mostrarConversa(conversa);
+  const porLer = registo.porLer || [];
   if (registo.fase === 'preparar') {
-    await esperas.apagar(registo.id).catch(() => {});
     const p = registo.pedido;
-    await enviar(p.texto, { maximo: p.maximo, imagens: p.imagens || [],
+    await enviar(p.texto, { maximo: p.maximo, imagens: p.imagens || [], porLer, deAntes: registo,
       documentos: (p.documentos || []).map((d) => ({ ...d, dados: de64(d.dados) })) });
     return;
   }
@@ -1168,7 +1230,8 @@ async function retomar(registo) {
   const caixa = mensagem('recato', '…');
   // Uma mensagem escrita a meio entra antes deste balão (08/12/2026).
   caixaDaResposta = caixa;
-  const espera = criarEspera(conversa, { id: registo.id, ficheiros, retomar: registo.ronda });
+  escreverAMeio(...porLer);
+  const espera = criarEspera(conversa, { ficheiros, deAntes: registo });
   // Sem `finally` a limpar: é a `correrResposta` que o faz no fim, e um `finally` aqui apagava o balão de uma resposta nova
   // que o fim desta tivesse começado.
   await correrResposta(conversa, caixa, { ficheiros, espera, trincada: true,
@@ -1176,23 +1239,29 @@ async function retomar(registo) {
       acoes: await lerAsAcoesDaApp(sinal) }) });
 }
 
-/** As respostas que ficaram à espera neste aparelho (o ecrã fechou a meio): uma de cada vez. Se outro separador está
- *  com ela (no Android, também o que se fechou e ainda está vivo), espera-se que ele a largue, e só se continua se ela
- *  ainda estiver à espera — ele pode já a ter mostrado à pessoa (30/10/2026). */
+/** A resposta que ficou à espera neste aparelho (o ecrã fechou a meio); com várias, a mais nova das que nenhum outro
+ *  separador tem (24/12/2026: com um a responder à mais nova, este ficava vazio até ele acabar). Se todas têm quem esteja
+ *  com elas (no Android, também o separador que se fechou e ainda está vivo), a primeira que ficar livre. Só se continua a
+ *  que ainda estiver à espera — o outro pode já a ter mostrado à pessoa (30/10/2026) — e com este ecrã ainda sem
+ *  mensagens: a conversa que a pessoa lá tivesse saía da vista e do que vai ao modelo (24/12/2026). Também não entra num
+ *  ecrã em que ela já tenha alguma coisa por enviar: a pergunta que escrevia, para uma conversa nova, ia para essa. As
+ *  outras ficam para quando ela voltar a abrir um ecrã. */
 async function retomarEsperas() {
-  let registos;
-  try {
-    registos = await esperas.lista();
-  } catch {
-    return;
-  }
-  for (const { id } of registos) {
-    if (aResponder) return;
-    await comTrinco(id, async () => {
-      const registo = aResponder ? null : (await esperas.lista().catch(() => [])).find((r) => r.id === id);
-      if (registo) await retomar(registo);
-    });
-  }
+  const vazio = () => !$('mensagens').querySelector('.msg');
+  // O que está na caixa logo ao abrir não conta: é o rascunho que o browser repõe quando a página se recarrega.
+  const reposto = $('texto').value.trim();
+  const porMandar = () => {
+    const texto = $('texto').value.trim();
+    return Boolean((texto && texto !== reposto) || porEnviar.length || documentosPorEnviar.length);
+  };
+  const lista = () => esperas.lista().catch(() => []);
+  const continuar = (id, opcoes) => comTrinco(id, async () => {
+    const registo = (await lista()).find((r) => r.id === id);
+    if (registo && vazio() && !porMandar()) await retomar(registo);
+  }, opcoes);
+  const ids = (await lista()).reverse().map(({ id }) => id);
+  for (const id of ids) await continuar(id, { seLivre: true });
+  await Promise.all(ids.map((id) => continuar(id)));
 }
 
 // ── o histórico que saiu (19/11/2026) ─────────────────────────────────
@@ -1370,12 +1439,8 @@ async function arrancar() {
     // conversa e não espera pelo fim. Os anexos que estejam por juntar ficam para a pergunta seguinte.
     if (aResponder) {
       if (!texto) return;
-      const conversa = atual;
       $('texto').value = '';
-      const entrada = { papel: 'eu', texto, aMeio: 'a_caminho' };
-      conversa.mensagens.push(entrada);
-      const caixa = mensagem('eu', texto, { nota: t('a_meio_nota'), antesDe: caixaDaResposta });
-      aMeio.push({ texto, conversa, entrada, caixa });
+      escreverAMeio(texto);
       aplicarCaixa();
       return;
     }

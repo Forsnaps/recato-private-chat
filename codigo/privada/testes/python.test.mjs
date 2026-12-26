@@ -26,13 +26,23 @@ const comeca = (dados, assinatura) => assinatura.every((b, i) => dados[i] === b)
 const textoDe = (nome, dados) => JSON.parse(chamar('privada_anexos.ler',
   JSON.stringify({ anexos: [{ nome, mime: 'application/octet-stream' }], ids: [1] }), dados)).contexto;
 
+/** A nota de um ficheiro para o modelo sem o que a embrulha: a língua de quem escreve, no princípio, e a frase em inglês,
+ *  no fim (nota_na_lingua, do chat). */
+function notaDe(feito) {
+  const { note } = JSON.parse(feito.saida);
+  const [, nota] = /^Responde na língua em que o utilizador te escreve \(a da mensagem dele, não a desta nota\)\. (.*) Ex\.: a quem escreve em inglês, «Here is your file — it is ready to download\.»$/s.exec(note) || [];
+  assert.ok(nota, `a nota não abre com a língua nem fecha em inglês: ${note}`);
+  return nota;
+}
+
 test('Word, PowerPoint e Markdown saem do mesmo código do chat (documentos.py)', () => {
   const docx = chamar('criar', { name: 'Relatório final', format: 'docx', content: '# Relatório\n\nTexto **forte**.' }, 3);
+  assert.equal(docx.id, 3);
   assert.equal(docx.nome, 'Relatório final.docx');
   assert.equal(docx.mime, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
   assert.ok(comeca(docx.dados, ZIP));
   assert.deepEqual(JSON.parse(docx.saida).attachment_id, 3);
-  assert.match(JSON.parse(docx.saida).note, /^O ficheiro segue anexado à tua resposta/);
+  assert.match(notaDe(docx), /^O ficheiro segue anexado à tua resposta/);
   assert.match(textoDe('r.docx', docx.dados), /Relatório[\s\S]*Texto forte\./);
   const pptx = chamar('criar', { name: 'apresentacao', format: 'pptx', content: '# Capa\n# Diapositivo\n- a' }, 4);
   assert.ok(comeca(pptx.dados, ZIP));
@@ -48,12 +58,36 @@ test('Excel com colunas calculadas e totais: as fórmulas e os totais do servido
   const criado = chamar('criar', args, 8);
   const saida = JSON.parse(criado.saida);
   assert.deepEqual(saida.totals, [{ column: 'Total (€)', sum: '35.00', euros: true }]);
-  assert.match(saida.note, /A folha tem 1 linhas de dados\. As colunas calculadas e os totais são fórmulas/);
+  assert.match(notaDe(criado), /A folha tem 1 linhas de dados\. As colunas calculadas e os totais são fórmulas/);
   const mais = chamar('acrescentar', criado.fonte, { attachment_id: 8, rows: [['Cimento', 10, 7.2]] }, 8);
   assert.deepEqual(JSON.parse(mais.saida).totals, [{ column: 'Total (€)', sum: '107.00', euros: true }]);
   assert.equal(mais.fonte.rows.length, 3);
-  assert.match(JSON.parse(mais.saida).note, /^Parte acrescentada/);
+  assert.match(notaDe(mais), /^Parte acrescentada/);
   assert.match(textoDe('orcamento.xlsx', chamar('gerar', mais.fonte)), /Tijolo[\s\S]*Cimento/);
+});
+
+test('o modelo sabe de todas as linhas sem valor, como no chat', () => {
+  // O chat diz-lhas todas desde 06/12/2026; o ecrã tinha uma cópia à mão e dizia 5 (24/12/2026).
+  const rows = [['Artigo', 'Quantidade', 'Preço (€)'], ...Array.from({ length: 8 }, (_, i) => [`Artigo ${i + 1}`, 2, 'a combinar'])];
+  const feito = chamar('criar', { name: 'lista', format: 'xlsx', rows,
+    computed: [{ column: 'Total (€)', formula: 'Quantidade * Preço (€)' }] }, 5);
+  const { rows_without_value: semValor } = JSON.parse(feito.saida);
+  assert.equal(semValor.count, 8);
+  assert.equal(semValor.examples.length, 8);
+  assert.match(notaDe(feito), /Algumas linhas ficaram sem valor calculado/);
+});
+
+test('um ficheiro com o nome de outro que a resposta já entregou refaz esse, com o mesmo número', () => {
+  // Como no chat desde 12/12/2026: a pessoa recebia os dois, com o mesmo nome e o primeiro já ultrapassado.
+  const pedido = { name: 'Lista', format: 'md', content: 'nova' };
+  const refeito = chamar('criar', pedido, 8, { 'Lista.md': 3, 'Lista.docx': 4 });
+  assert.equal(refeito.id, 3);
+  assert.equal(JSON.parse(refeito.saida).attachment_id, 3);
+  assert.match(notaDe(refeito), /Substituiu o ficheiro com o mesmo nome .* o utilizador recebe só este\.$/);
+  assert.equal(new TextDecoder().decode(refeito.dados), 'nova');
+  const outro = chamar('criar', pedido, 8, { 'Outra.md': 3 });
+  assert.equal(outro.id, 8);
+  assert.doesNotMatch(notaDe(outro), /Substituiu/);
 });
 
 test('PDF com o € e as letras portuguesas (o fpdf2 desenha o HTML do chat)', () => {
@@ -136,7 +170,7 @@ test('o código do chat vai no ecrã sem os comentários nem as notas internas (
   // É o mesmo programa do servidor (confere-o um teste do servidor, fs_chat_autonomo).
   const pasta = path.join(PYTHON, 'forsnaps', 'addons', 'forsnaps_ai_chat');
   for (const nome of ['documentos.py', 'revisoes.py', 'ferramenta_anexos.py', 'entrega_ficheiros.py',
-    'controllers/ai_chat.py']) {
+    'texto_comprido.py', 'controllers/ai_chat.py']) {
     const texto = fs.readFileSync(path.join(pasta, nome), 'utf8');
     assert.ok(texto.startsWith(DIREITOS), nome);
     assert.match(texto.slice(DIREITOS.length), /^# (Copiado|Gerado) do chat do Recato \(forsnaps_ai_chat\//);

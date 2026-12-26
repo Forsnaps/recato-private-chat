@@ -57,7 +57,8 @@ tools.mimetypes = _modulo('tools.mimetypes', guess_mimetype=_guess_mimetype)
 # The lock of PDFium (forsnaps.tools.pdf.PDFIUM_LOCK), which the chat holds
 # around every use of pypdfium2: here there is one thread, but the chat's
 # code takes it as it is.
-tools.pdf = _modulo('tools.pdf', PdfReader=_LeitorDePdf, PDFIUM_LOCK=threading.RLock())
+tools.pdf = _modulo('tools.pdf', PdfReader=_LeitorDePdf, PDFIUM_LOCK=threading.RLock(),
+                    LimitReachedError=type('LimitReachedError', (Exception,), {}))
 service = _modulo('service')
 service.model = _modulo('service.model', PedidoAoModelo=PedidoAoModelo,
                         PG_CONCURRENCY_EXCEPTIONS_TO_RETRY=(PedidoAoModelo,))

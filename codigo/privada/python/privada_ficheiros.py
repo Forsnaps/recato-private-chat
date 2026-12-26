@@ -8,10 +8,13 @@ e usa os MESMOS módulos do chat do Recato que fazem os ficheiros
 scripts/python_do_chat.py para forsnaps/addons/forsnaps_ai_chat/). O que
 aqui está é o que o servidor faz à volta deles nas ferramentas create_file e
 append_to_file (forsnaps_ai_chat, controllers/ai_chat.py: _tool_create_file,
-_tool_append_to_file, _gerar_ficheiro e _saida_do_ficheiro), sem a base de
-dados: o ficheiro fica na conversa, cifrado, e guarda-se a «fonte» dele (os
-argumentos do create_file, como _fontes_dos_ficheiros no servidor), de onde o
-ecrã o volta a fazer.
+_tool_append_to_file e _gerar_ficheiro), sem a base de dados: o ficheiro fica
+na conversa, cifrado, e guarda-se a «fonte» dele (os argumentos do
+create_file, como _fontes_dos_ficheiros no servidor), de onde o ecrã o volta a
+fazer. O que o modelo recebe de volta (_saida_do_ficheiro) e a junção das
+partes (_juntar_markdown) são os do chat (controllers/ai_chat.py, gerado por
+scripts/python_do_chat.py) desde 24/12/2026; um teste do servidor
+(TestConversaPrivada) confere que o ecrã responde ao modelo como o chat.
 
 Só muda o PDF: no servidor o HTML de documentos.gerar('pdf') passa pelo
 wkhtmltopdf; aqui é o fpdf2 que o desenha, a partir do mesmo HTML.
@@ -19,8 +22,10 @@ wkhtmltopdf; aqui é o fpdf2 que o desenha, a partir do mesmo HTML.
 import json
 import pathlib
 import re
+import types
 
 from forsnaps.addons.forsnaps_ai_chat import documentos, entrega_ficheiros
+from forsnaps.addons.forsnaps_ai_chat.controllers.ai_chat import _juntar_markdown, _saida_do_ficheiro
 
 #: As letras do PDF (DejaVu, com o «€» e as letras portuguesas): no
 #: Pyodide, na pasta que o trabalhador monta.
@@ -31,6 +36,8 @@ LETRAS = {'': 'DejaVuSans.ttf', 'B': 'DejaVuSans-Bold.ttf', 'I': 'DejaVuSans-Obl
 NOTA_DO_CREATE = ('O ficheiro segue anexado à tua resposta: diz ao utilizador que o pode descarregar e '
                   'não repitas o conteúdo todo no chat. Se ainda faltam partes, acrescenta-as com '
                   'append_to_file e este attachment_id.')
+NOTA_DO_SUBSTITUIDO = (' Substituiu o ficheiro com o mesmo nome que criaste antes nesta resposta: o '
+                       'utilizador recebe só este.')
 NOTA_DO_APPEND = ('Parte acrescentada: o ficheiro continua a ser um só, anexado à tua resposta. '
                   'Se ainda faltam partes, acrescenta-as da mesma maneira.')
 
@@ -100,37 +107,18 @@ def _gerar(fonte):
 
 
 def _saida(attachment_id, nome, formato, dados, resumo, nota):
-    """O que o create_file e o append_to_file devolvem ao modelo (_saida_do_ficheiro)."""
-    saida = {
-        'ok': True, 'attachment_id': attachment_id, 'name': nome, 'format': formato,
-        'size': len(dados), 'note': nota,
-    }
-    if resumo:
-        saida['rows'] = resumo['linhas']
-        saida['computed'] = resumo['calculadas']
-        saida['totals'] = [{'column': t['coluna'], 'sum': t['valor'], 'euros': t['euros']}
-                           for t in resumo['totais']]
-        if resumo['sem_valor_total']:
-            saida['rows_without_value'] = {
-                'count': resumo['sem_valor_total'],
-                'examples': [{'row': s['linha'], 'column': s['coluna'], 'reason': s['motivo']}
-                             for s in resumo['sem_valor'][:5]],
-            }
-        saida['note'] += (f" A folha tem {resumo['linhas']} linhas de dados."
-                          + (' As colunas calculadas e os totais são fórmulas que o Excel calcula ao abrir;'
-                             if formato == 'xlsx' else
-                             ' As colunas calculadas e os totais foram calculados pelo servidor;')
-                          + ' os totais acima e o número de linhas são os do servidor — se os disseres ao '
-                          'utilizador, usa estes, sem refazer contas.')
-        if resumo['sem_valor_total']:
-            saida['note'] += (' Algumas linhas ficaram sem valor calculado (ver rows_without_value): '
-                              'diz ao utilizador quais.')
-    return json.dumps(saida, ensure_ascii=False)
+    """O que o create_file e o append_to_file devolvem ao modelo, pelo chat."""
+    return _saida_do_ficheiro(types.SimpleNamespace(id=attachment_id), nome, formato, dados, resumo, nota)
 
 
-def criar(args, attachment_id):
-    """create_file: ``{'fonte', 'nome', 'formato', 'mime', 'dados', 'saida'}``,
-    ou ``{'erro'}`` (o JSON que o modelo recebe), como _tool_create_file."""
+def criar(args, attachment_id, anteriores=None):
+    """create_file: ``{'id', 'fonte', 'nome', 'formato', 'mime', 'dados', 'saida'}``,
+    ou ``{'erro'}`` (o JSON que o modelo recebe), como _tool_create_file.
+
+    *anteriores* ({nome: id}): os ficheiros que a resposta já entregou. Com o
+    nome de um deles, refaz-se esse, com o id que tinha (24/12/2026, como
+    _tirar_os_anteriores_com_o_mesmo_nome no chat desde 12/12/2026: a pessoa
+    recebia os dois, com o mesmo nome e o primeiro já ultrapassado)."""
     try:
         formato = str(args.get('format') or '').strip().lower()
         if formato not in documentos.FORMATOS_GERAVEIS:
@@ -142,26 +130,17 @@ def criar(args, attachment_id):
             if args.get(chave):
                 fonte[chave] = args[chave]
         dados, resumo = _gerar(fonte)
-        return {'fonte': fonte, 'nome': nome, 'formato': formato, 'mime': documentos.MIMES[formato],
-                'dados': dados, 'saida': _saida(attachment_id, nome, formato, dados, resumo, NOTA_DO_CREATE)}
+        nota = NOTA_DO_CREATE
+        if nome in (anteriores or {}):
+            attachment_id = anteriores[nome]
+            nota += NOTA_DO_SUBSTITUIDO
+        return {'id': attachment_id, 'fonte': fonte, 'nome': nome, 'formato': formato,
+                'mime': documentos.MIMES[formato], 'dados': dados,
+                'saida': _saida(attachment_id, nome, formato, dados, resumo, nota)}
     except ValueError as e:
         return {'erro': json.dumps({'error': str(e)}, ensure_ascii=False)}
     except Exception:  # noqa: BLE001 — como no chat: o modelo lê só o erro genérico
         return {'erro': json.dumps({'error': 'falha a processar o ficheiro'})}
-
-
-def _juntar_markdown(antes, parte):
-    """O Markdown com a parte nova no fim (_juntar_markdown no servidor): a
-    seguir a uma linha de tabela, uma parte que começa por outra linha
-    continua a tabela."""
-    antes = antes.rstrip('\n')
-    parte = parte.lstrip('\n')
-    if not antes:
-        return parte
-    ultima = antes.rsplit('\n', 1)[-1].strip()
-    if ultima.startswith('|') and parte.lstrip().startswith('|'):
-        return antes + '\n' + parte
-    return antes + '\n\n' + parte
 
 
 def acrescentar(fonte, args, attachment_id):

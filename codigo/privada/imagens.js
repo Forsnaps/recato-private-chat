@@ -49,6 +49,28 @@ export const bytesDescodificados = (url) => Math.floor((bytesDe(url) - url.index
 export const vaiTalComoEsta = (tipo, bytes, largura, altura) => TIPOS_DIRETOS.includes(tipo)
   && bytes <= MAX_BYTES_IMAGEM && Math.max(largura, altura) <= LADO_MAXIMO;
 
+/** Se um JPEG (*bytes*) traz a rotação à parte, no EXIF, como os de telemóvel ao alto. O servidor do modelo não a
+ *  lê: uma fotografia pequena, mandada tal como está, ia deitada (24/12/2026, como no chat). */
+export function rodadaAParte(bytes) {
+  const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  try {
+    if (vista.getUint16(0) !== 0xffd8) return false;
+    // Os segmentos do JPEG, um a um, até ao EXIF (APP1) ou ao começo da imagem (SOS).
+    for (let i = 2; vista.getUint8(i) === 0xff && vista.getUint8(i + 1) !== 0xda; i += 2 + vista.getUint16(i + 2)) {
+      if (vista.getUint8(i + 1) !== 0xe1 || vista.getUint32(i + 4) !== 0x45786966) continue;
+      const tiff = i + 10;
+      const aoContrario = vista.getUint16(tiff) === 0x4949;
+      const tabela = tiff + vista.getUint32(tiff + 4, aoContrario);
+      for (let n = 0; n < vista.getUint16(tabela, aoContrario); n += 1) {
+        const campo = tabela + 2 + 12 * n;
+        if (vista.getUint16(campo, aoContrario) === 0x0112) return vista.getUint16(campo + 8, aoContrario) > 1;
+      }
+      return false;
+    }
+  } catch { /* um EXIF cortado: a imagem segue como está */ }
+  return false;
+}
+
 /** O que o modelo lê numa mensagem com imagens que ficaram de fora do pedido (paraOModelo). */
 export const notaDasImagensDeFora = (quantas) => `\n\n[Imagens desta mensagem que não vão neste pedido (não `
   + `couberam todas): ${quantas}. Não as vês.]`;
@@ -177,7 +199,8 @@ export function paraOModelo(sistema, conversa, { bytesPorPedido = Infinity, desc
 }
 
 /** Uma imagem escolhida pela pessoa como data URL pronta para o modelo:
- *  tal como está ou reduzida (só no browser: usa um canvas). */
+ *  tal como está ou reduzida e de pé (só no browser: usa um canvas, e o
+ *  createImageBitmap já dá a imagem como se vê). */
 export async function prepararImagem(ficheiro, documento = globalThis.document) {
   if (!ficheiro.type?.startsWith('image/')) throw Object.assign(new Error('nao_e_imagem'), { codigo: 'nao_e_imagem' });
   let bitmap;
@@ -186,7 +209,8 @@ export async function prepararImagem(ficheiro, documento = globalThis.document) 
   } catch {
     throw Object.assign(new Error('imagem_invalida'), { codigo: 'imagem_invalida' });
   }
-  if (vaiTalComoEsta(ficheiro.type, ficheiro.size, bitmap.width, bitmap.height)) {
+  if (vaiTalComoEsta(ficheiro.type, ficheiro.size, bitmap.width, bitmap.height)
+    && !rodadaAParte(new Uint8Array(await ficheiro.arrayBuffer()))) {
     bitmap.close?.();
     return lerComoDataUrl(ficheiro);
   }
